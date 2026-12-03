@@ -1,12 +1,12 @@
 {
   "name": "zoom-map",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "private": true,
   "license": "MIT",
   "scripts": {
     "build": "node esbuild.config.mjs production",
     "dev": "node esbuild.config.mjs watch",
-	"check": "tsc -p tsconfig.json --noEmit",
+	  "check": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint src",
     "lint:fix": "eslint src --fix"
   },

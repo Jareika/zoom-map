@@ -122,12 +122,22 @@ export class PreferencesModal extends Modal {
           await this.plugin.saveSettings();
         });
       });
+			
+    new Setting(contentEl)
+      .setName("Use normal cursor over pins")
+      .setDesc("Keeps the standard cursor over pins, including locked layers and inactive number pins. Dragging still shows the grabbing cursor.")
+      .addToggle((toggle) => {
+        toggle.setValue(!!this.plugin.settings.normalizePinCursors).onChange(async (value) => {
+          this.plugin.settings.normalizePinCursors = value;
+          await this.plugin.saveSettings();
+        });
+      });
 
     new Setting(contentEl)
       .setName("Max SVG raster scale")
       .setDesc("Controls the maximum raster lod for SVG base images. Higher = sharper at high zoom, but more RAM and slower upgrades.")
       .setClass("zoommap-setting--wrap-control")
-	  .addDropdown((d) => {
+			.addDropdown((d) => {
         d.addOption("2", "2× (low-end)");
         d.addOption("4", "4× (balanced)");
         d.addOption("8", "8× (high quality)");
@@ -207,6 +217,25 @@ export class PreferencesModal extends Modal {
       .addToggle((toggle) => {
         toggle.setValue(!!this.plugin.settings.enableDrawing).onChange(async (value) => {
           this.plugin.settings.enableDrawing = value;
+          await this.plugin.saveSettings();
+        });
+      });
+			
+    new Setting(contentEl)
+      .setName("Pattern drawing assets folder")
+      .setDesc(
+        "Vault folder for generated SVG files used by striped, cross and wavy drawing fills. Existing files are not moved automatically.",
+      )
+      .setClass("zoommap-setting--wrap-control")
+      .addText((t) => {
+        t.setPlaceholder("ZoomMap/draw-overlays");
+        t.setValue(
+          this.plugin.settings.drawingOverlaysFolder ??
+            "ZoomMap/draw-overlays",
+        );
+        t.onChange(async (value) => {
+          this.plugin.settings.drawingOverlaysFolder =
+            value.trim() || "ZoomMap/draw-overlays";
           await this.plugin.saveSettings();
         });
       });

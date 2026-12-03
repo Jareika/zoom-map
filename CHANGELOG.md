@@ -1,5 +1,14 @@
 Changelog
 
+# 2.4.0
+- Text-layer code was separated further into layout, rendering and controller modules. `MapInstance` now initializes the text-layer controller through a narrow host interface instead of retaining stale duplicate text-box implementations.
+- Added collection-based text pins. Text pins support multi-line state presets, configurable DOM text styling, optional HUD placement, sticker-like map scaling, direct state selection via the marker context menu, preset editing from placed pins, and map-package export/import.
+- Added collection-based number pins for character sheets. Number-pin presets support initial values, optional minimum/maximum ranges, wheel step sizes, HUD/sticker defaults and the full text-pin visual style. Click a placed number pin to activate it, then scroll over it to change its value; fast wheel movement applies multiple steps and Shift scroll changes values ten times faster.
+- Added a configurable vault folder for generated SVG pattern-fill assets used by drawings. New and regenerated striped, cross and wavy fills no longer require `ZoomMap/draw-overlays` in the vault root.
+- Map marker, sticker and zoom-control visuals now opt out of theme-level image dimming without using CSS `!important`, fixing reduced marker opacity in themes such as Minimal.
+- Added a per-map Player Screen marker visibility mode. Marker layers selected for the Player Screen can now optionally reveal all their markers immediately, while the existing manual per-marker reveal workflow remains available.
+- Player Screen marker layers now have independent per-layer **Active** and **Visible** states. Active layers are included on the Player Screen; visible layers reveal all their markers immediately. Active-but-not-visible layers retain manual per-marker reveal behavior, allowing hidden, manually revealed and fully revealed marker layers to coexist on the same map.
+
 # 2.3.0
 - Maps gained a per-map zoom lock in the context menu. When enabled, wheel zoom, double-click zoom, pinch zoom and zoom HUD buttons are disabled, while mouse-wheel input is released so embedded or small maps no longer prevent scrolling through the surrounding Markdown note.
 - Map context menus were moved into a dedicated menu session module. Temporary document listeners for outside clicks, right clicks and Escape are now removed immediately when a menu closes instead of accumulating for the lifetime of an open map.

@@ -243,6 +243,7 @@ button.zm-btn-sm {
   border: 1px solid var(--background-modifier-border);
   border-radius: 6px;
   overflow: visible;
+  --images-muted: 1;
 }
 
 /* Responsive mode: height is derived from the aspect ratio set inline */
@@ -506,7 +507,7 @@ button.zm-btn-sm {
 }
 
 .zm-marker--player-hidden {
-  opacity: 0.35;
+  opacity: 0.7;
   filter: grayscale(1);
 }
 
@@ -537,11 +538,73 @@ button.zm-btn-sm {
 
 .zm-marker-icon {
   image-rendering: auto;
+	opacity: 1;
   user-select: none;
   -webkit-user-drag: none;
   transform-origin: 50% 50%;
   height: auto; /* keep previous behavior without inline styles */
   pointer-events: none; /* important: prevent OS/Obsidian image context menu */
+}
+
+/* Text pins are normal markers whose visual is DOM text instead of an image. */
+.zm-text-pin {
+  position: relative;
+  display: block;
+  width: max-content;
+  min-width: 1px;
+  box-sizing: border-box;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  box-shadow: none;
+  transform: translate(0, -50%);
+  transform-origin: center center;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+  user-select: none;
+  pointer-events: auto;
+}
+
+.zm-text-pin__text {
+  display: block;
+}
+
+.zm-text-pin__sizer {
+  display: block;
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Numeric pins reuse the text-pin renderer, but are visually optimized for
+   rapidly changing character-sheet values. */
+.zm-number-pin {
+  min-width: 2ch;
+  font-variant-numeric: tabular-nums;
+  cursor: ns-resize;
+  transition:
+    text-shadow 100ms ease;
+}
+
+.zm-number-pin--active {
+  box-shadow: none;
+  text-shadow:
+    0 0 3px var(--interactive-accent),
+    0 0 8px color-mix(
+      in srgb,
+      var(--interactive-accent) 80%,
+      transparent
+    );
+}
+
+.zm-root--normal-pin-cursors .zm-marker:not(.zm-marker--dragging),
+.zm-root--normal-pin-cursors .zm-hud-marker:not(.zm-marker--dragging),
+.zm-root--normal-pin-cursors .zm-number-pin {
+  cursor: default;
+}
+
+.zm-hud-marker .zm-text-pin {
+  max-width: none;
 }
 
 /* Hidden helper (avoid inline style.display writes) */
@@ -785,6 +848,7 @@ body.zm-global-hover-popover-size .hover-popover .markdown-preview-section {
   box-shadow: var(--shadow-s);
   font-size: 16px;
   line-height: 1;
+	opacity: 1;
 }
 
 .zm-zoom-btn:hover {
@@ -1220,6 +1284,63 @@ body.is-tablet .zoommap-settings .zm-icon-btn > svg {
   overflow: auto;
 }
 
+/* Second-screen marker-layer matrix:
+   Active = layer is included on player screen
+   Visible = all markers from that layer are immediately revealed */
+.zoommap-second-screen-marker-layers {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.zoommap-second-screen-marker-layers__header,
+.zoommap-second-screen-marker-layers__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 72px 72px;
+  gap: 8px;
+  align-items: center;
+}
+
+.zoommap-second-screen-marker-layers__header {
+  padding: 0 10px 4px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.zoommap-second-screen-marker-layers__header span:not(:first-child) {
+  text-align: center;
+}
+
+.zoommap-second-screen-marker-layers__row {
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+}
+
+.zoommap-second-screen-marker-layers__row > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.zoommap-second-screen-marker-layers__row input[type="checkbox"] {
+  justify-self: center;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+
+@media (max-width: 420px) {
+  .zoommap-second-screen-marker-layers__header,
+  .zoommap-second-screen-marker-layers__row {
+    grid-template-columns: minmax(0, 1fr) 58px 58px;
+  }
+}
+
 .zoommap-collection-base-path {
   white-space: pre-wrap;
   word-break: break-word;
@@ -1291,6 +1412,86 @@ body.is-tablet .zoommap-settings .zm-icon-btn > svg {
   gap: 6px;
   align-items: center;
   margin: 6px 0;
+}
+
+.zoommap-collection-text-pin-row {
+  display: grid;
+  grid-template-columns: minmax(14ch, 1fr) auto auto auto;
+  gap: 6px;
+  align-items: center;
+  margin: 6px 0;
+}
+
+.zoommap-text-pin-state-row {
+  display: grid;
+  grid-template-columns: minmax(14ch, 20ch) minmax(20ch, 1fr) auto;
+  gap: 8px;
+  align-items: start;
+  margin: 8px 0;
+}
+
+.zoommap-text-pin-state-row textarea {
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+}
+
+.zoommap-text-pin-style-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px 10px;
+  margin-bottom: 16px;
+}
+
+.zoommap-text-pin-style-field {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  gap: 4px;
+}
+
+.zoommap-text-pin-style-field > label {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.zoommap-text-pin-style-field > input[type="text"],
+.zoommap-text-pin-style-field > input[type="number"],
+.zoommap-text-pin-style-field > select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.zoommap-text-pin-style-field > input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  margin: 6px 0;
+}
+
+.zoommap-text-pin-style-field__desc {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+@media (max-width: 640px) {
+  .zoommap-collection-text-pin-row,
+  .zoommap-text-pin-state-row {
+    grid-template-columns: 1fr;
+  }
+
+  .zoommap-text-pin-style-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 420px) {
+  .zoommap-text-pin-style-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* Cursor helper classes on body */

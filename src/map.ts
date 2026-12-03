@@ -23,12 +23,9 @@ import type {
   FillPatternKind,
   TextLayer,
   GridOverlay,
-  TextBaseline,
   DeletedUndoPayload,
   DeletedUndoEntry,
   TextBox,
-  TextBoxAutoConfig,
-  TextLayerStyle,
   DiceRollSpec
 } from "./markerStore";
 import type ZoomMapPlugin from "./main";
@@ -41,15 +38,23 @@ import { NamePromptModal } from "./namePrompt";
 import { RenameLayerModal, DeleteLayerModal } from "./layerManageModals";
 import { PinSizeEditorModal, type PinSizeEditorRow } from "./pinSizeEditorModal";
 import { ViewEditorModal, type ViewEditorConfig } from "./viewEditorModal";
-import { SwapFramesEditorModal } from "./collectionsModals";
+import {
+  SwapFramesEditorModal,
+  TextPinPresetEditorModal,
+	NumberPinPresetEditorModal,
+} from "./collectionsModals";
 import { SvgRasterExportModal } from "./svgRasterExportModal";
 import { SwapLinksEditorModal, type SwapLinksEditorResult } from "./swapLinksEditorModal";
 import { MeasureTerrainModal, type MeasureTerrainSegment } from "./measureTerrainModal";
 import { GridEditorModal } from "./gridEditorModal";
 import { SwitchPinModal, type SwitchPinModalResult } from "./switchPinModal";
-import { TextBoxConfigModal } from "./textBoxConfigModal";
 import { SecondScreenLayersModal } from "./secondScreenLayersModal";
 import { DicePinModal } from "./dicePinModal";
+import { TextLayerController } from "./textLayerController";
+import {
+  isTextBoxLocked,
+  isTextLayerVisible,
+} from "./textLayout";
 import {
   MapMenuSession,
   type MapMenuItem as ZMMenuItem,
@@ -126,6 +131,49 @@ export interface SwapPinPreset {
   layerName?: string;
 }
 
+export interface TextPinState {
+  id: string;
+  name: string;
+  text: string;
+}
+
+export interface TextPinStyle {
+  fontFamily?: string;
+  fontSize?: number;
+  color?: string;
+  fontWeight?: string;
+  italic?: boolean;
+  backgroundColor?: string;
+  borderColor?: string;
+  paddingX?: number;
+  paddingY?: number;
+  textAlign?: "left" | "center" | "right";
+  anchorX?: "left" | "center" | "right";
+}
+
+export interface TextPinPreset {
+  id: string;
+  name: string;
+  states: TextPinState[];
+  style?: TextPinStyle;
+  layerName?: string;
+  defaultScaleLikeSticker?: boolean;
+  defaultHud?: boolean;
+}
+
+export interface NumericPinPreset {
+  id: string;
+  name: string;
+  initialValue: number;
+  minValue?: number;
+  maxValue?: number;
+  step?: number;
+  style?: TextPinStyle;
+  layerName?: string;
+  defaultScaleLikeSticker?: boolean;
+  defaultHud?: boolean;
+}
+
 export interface BaseCollectionBinding {
   basePaths: string[];
   aliases?: string[]; // deprecated
@@ -143,7 +191,9 @@ export interface BaseCollection {
     favorites: MarkerPreset[];
     stickers: StickerPreset[];
     swapPins?: SwapPinPreset[];
-	pingPins?: PingPreset[];
+    pingPins?: PingPreset[];
+    textPins?: TextPinPreset[];
+		numberPins?: NumericPinPreset[];
   };
   options?: BaseCollectionOptions; // deprecated
 }
@@ -282,6 +332,7 @@ export interface ZoomMapSettings {
   customUnits?: CustomUnitDef[];
   defaultScaleLikeSticker?: boolean;
   enableDrawing?: boolean;
+	drawingOverlaysFolder?: string;
   preferActiveLayerInEditor?: boolean;
   enableTextLayers?: boolean;
   enableMeasurePro?: boolean;
@@ -299,6 +350,7 @@ export interface ZoomMapSettings {
   preferCanvasImagesWhenCaching?: boolean;
   showImageIconPreviewInSettings?: boolean;
   middleClickOpensLinkInNewTab?: boolean;
+	normalizePinCursors?: boolean;
   enableSecondScreen?: boolean;
   enableGrid?: boolean;
   secondScreenFolder?: string;
@@ -384,14 +436,6 @@ function stableEqual(a: unknown, b: unknown): boolean {
 
 function isImageBitmapLike(x: unknown): x is ImageBitmap {
   return typeof x === "object" && x !== null && "close" in x && typeof x.close === "function";
-}
-
-function isNodeLike(x: unknown): x is Node {
-  return (
-    typeof x === "object" &&
-    x !== null &&
-    "nodeType" in (x as Record<string, unknown>)
-  );
 }
 
 function isHtmlImageElementLike(x: unknown): x is HTMLImageElement {
@@ -647,39 +691,8 @@ export class MapInstance extends MarkdownRenderChild {
     return this.plugin.settings.svgRasterMaxScale ?? 8;
   }
 
-  // Text layers (character sheets)
-  private textSvgWrap!: HTMLDivElement;
-  private textSvg!: SVGSVGElement;
-  private textGuidesLayer!: SVGGElement;
-  private textDraftLayer!: SVGGElement;
-  private textTextLayer!: SVGGElement;
-
-  private textHitEl!: HTMLDivElement;
-  private textEditEl!: HTMLDivElement;
-
-  private textMode: null | "draw-box" | "draw-lines" | "edit" | "move" = null;
-  private activeTextLayerId: string | null = null;
-  private activeTextBoxId: string | null = null;
-
-  private textDrawStart: Point | null = null;
-  private textDrawPreview: Point | null = null;
-
-  private textLineStart: Point | null = null;
-  private textLinePreview: Point | null = null;
-
-  private textInputs: Map<string, HTMLInputElement> = new Map();
-  private textDirty = false;
-  private textSaveTimer: number | null = null;
-
-  private textOutsideCleanup: (() => void) | null = null;
-  
-  private textMoveDragging = false;
-  private textMovePointerId: number | null = null;
-  private textDrawBoxMode: "custom" | "auto" = "custom";
-  private textMoveStart: Point | null = null;
-  private textMoveOrig: { rect: TextBox["rect"]; lines: TextBaseline[] } | null = null;
-
-  private textMeasureSpan: HTMLSpanElement | null = null;
+  // Text layers are encapsulated in TextLayerController.
+  private textController: TextLayerController | null = null;
   
   // Ping pins (notes + Bases)
   private pingUpdateTimer: number | null = null;
@@ -703,6 +716,7 @@ export class MapInstance extends MarkdownRenderChild {
   private draggingMarkerId: string | null = null;
   private dragAnchorOffset: { dx: number; dy: number } | null = null;
   private dragMoved = false;
+	private activeNumberPinId: string | null = null;
   private suppressClickMarkerId: string | null = null;
   private markerClipboard: Marker | null = null;
 
@@ -1720,6 +1734,14 @@ export class MapInstance extends MarkdownRenderChild {
     const ids = this.data?.secondScreen?.revealedMarkerIds;
     return new Set(Array.isArray(ids) ? ids : []);
   }
+	
+  private getPlayerRevealedLayerIdSet(): Set<string> {
+    return new Set(
+      Array.isArray(this.data?.secondScreen?.markerRevealLayerIds)
+        ? this.data.secondScreen.markerRevealLayerIds
+        : [],
+    );
+  }
 
   private secondScreenFeatureEnabled(): boolean {
     return !!this.plugin.settings.enableSecondScreen;
@@ -1733,12 +1755,14 @@ export class MapInstance extends MarkdownRenderChild {
 
   private getSecondScreenSelectedIds(): {
     markerLayerIds: Set<string>;
+		markerRevealLayerIds: Set<string>;
     drawLayerIds: Set<string>;
     textLayerIds: Set<string>;
   } {
     if (!this.data) {
       return {
         markerLayerIds: new Set(),
+				markerRevealLayerIds: new Set(),
         drawLayerIds: new Set(),
         textLayerIds: new Set(),
       };
@@ -1747,18 +1771,27 @@ export class MapInstance extends MarkdownRenderChild {
     const sec = this.ensureSecondScreenConfig();
 
     const markerLayerIds = Array.isArray(sec.markerLayerIds)
-      ? new Set(sec.markerLayerIds)
-      : new Set((this.data.layers ?? []).map((l) => l.id));
+      ? new Set<string>(sec.markerLayerIds)
+      : new Set<string>((this.data.layers ?? []).map((l) => l.id));
+			
+    const markerRevealLayerIds = Array.isArray(sec.markerRevealLayerIds)
+      ? new Set<string>(sec.markerRevealLayerIds)
+      : new Set<string>();
 
     const drawLayerIds = Array.isArray(sec.drawLayerIds)
-      ? new Set(sec.drawLayerIds)
-      : new Set((this.data.drawLayers ?? []).map((l) => l.id));
+      ? new Set<string>(sec.drawLayerIds)
+      : new Set<string>((this.data.drawLayers ?? []).map((l) => l.id));
 
     const textLayerIds = Array.isArray(sec.textLayerIds)
-      ? new Set(sec.textLayerIds)
-      : new Set((this.data.textLayers ?? []).map((l) => l.id));
+      ? new Set<string>(sec.textLayerIds)
+      : new Set<string>((this.data.textLayers ?? []).map((l) => l.id));
 
-    return { markerLayerIds, drawLayerIds, textLayerIds };
+    return {
+      markerLayerIds,
+      markerRevealLayerIds,
+      drawLayerIds,
+      textLayerIds,
+    };
   }
 
   private openSecondScreenLayersModal(): void {
@@ -1769,6 +1802,14 @@ export class MapInstance extends MarkdownRenderChild {
     const markerSelected = Array.isArray(sec.markerLayerIds)
       ? new Set(sec.markerLayerIds)
       : new Set((this.data.layers ?? []).map((l) => l.id));
+			
+    const markerRevealed = Array.isArray(sec.markerRevealLayerIds)
+      ? new Set(sec.markerRevealLayerIds)
+      : new Set(
+          sec.markerVisibilityMode === "selected-layers"
+            ? [...markerSelected]
+            : [],
+        );
 
     const drawSelected = Array.isArray(sec.drawLayerIds)
       ? new Set(sec.drawLayerIds)
@@ -1784,17 +1825,20 @@ export class MapInstance extends MarkdownRenderChild {
         markerLayers: (this.data.layers ?? []).map((l) => ({
           id: l.id,
           name: l.name ?? "Layer",
-          selected: markerSelected.has(l.id),
+          active: markerSelected.has(l.id),
+          visible: markerSelected.has(l.id) && markerRevealed.has(l.id),
         })),
         drawLayers: (this.data.drawLayers ?? []).map((l) => ({
           id: l.id,
           name: l.name ?? "Draw layer",
-          selected: drawSelected.has(l.id),
+          active: drawSelected.has(l.id),
+          visible: false,
         })),
         textLayers: (this.data.textLayers ?? []).map((l) => ({
           id: l.id,
           name: l.name ?? "Text layer",
-          selected: textSelected.has(l.id),
+          active: textSelected.has(l.id),
+          visible: false,
         })),
         showGrids: sec.showGrids !== false,
       },
@@ -1802,7 +1846,9 @@ export class MapInstance extends MarkdownRenderChild {
         if (res.action !== "save" || !this.data) return;
         const cfg = this.ensureSecondScreenConfig();
         cfg.markerLayerIds = res.markerLayerIds;
-		cfg.showGrids = res.showGrids;
+        cfg.markerRevealLayerIds = res.markerRevealLayerIds;
+        delete cfg.markerVisibilityMode;
+				cfg.showGrids = res.showGrids;
         cfg.drawLayerIds = res.drawLayerIds;
         cfg.textLayerIds = res.textLayerIds;
         void this.saveDataSoon();
@@ -1844,6 +1890,9 @@ export class MapInstance extends MarkdownRenderChild {
       notePath: snapshot.secondScreen?.notePath ?? existingSecond.notePath,
       markersPath: snapshot.secondScreen?.markersPath ?? existingSecond.markersPath,
       markerLayerIds: snapshot.secondScreen?.markerLayerIds ?? existingSecond.markerLayerIds,
+      markerRevealLayerIds:
+        snapshot.secondScreen?.markerRevealLayerIds ??
+        existingSecond.markerRevealLayerIds,
       drawLayerIds: snapshot.secondScreen?.drawLayerIds ?? existingSecond.drawLayerIds,
       textLayerIds: snapshot.secondScreen?.textLayerIds ?? existingSecond.textLayerIds,
       showGrids: snapshot.secondScreen?.showGrids ?? existingSecond.showGrids,
@@ -1896,7 +1945,12 @@ export class MapInstance extends MarkdownRenderChild {
     ) as MarkerFileData;
 
     const sec = this.ensureSecondScreenConfig();
-    const { markerLayerIds, drawLayerIds, textLayerIds } = this.getSecondScreenSelectedIds();
+    const {
+      markerLayerIds,
+      markerRevealLayerIds,
+      drawLayerIds,
+      textLayerIds,
+    } = this.getSecondScreenSelectedIds();
 
     snapshot.layers = (snapshot.layers ?? []).map((l) => ({
       ...l,
@@ -1923,6 +1977,10 @@ export class MapInstance extends MarkdownRenderChild {
     snapshot.secondScreen.notePath = notePath;
     snapshot.secondScreen.markersPath = playerMarkersPath;
     snapshot.secondScreen.markerLayerIds = [...markerLayerIds];
+    snapshot.secondScreen.markerRevealLayerIds = [
+      ...markerRevealLayerIds,
+    ];
+    delete snapshot.secondScreen.markerVisibilityMode;
     snapshot.secondScreen.drawLayerIds = [...drawLayerIds];
     snapshot.secondScreen.textLayerIds = [...textLayerIds];
     snapshot.secondScreen.showGrids = sec.showGrids !== false;
@@ -2749,7 +2807,16 @@ export class MapInstance extends MarkdownRenderChild {
   public onPluginSettingsChanged(): void {
     this.applyGlobalHoverPopoverStyleVars();
     this.applyMeasureStyle();
+		this.applyPinCursorPreference();
     this.updateZoomControlsVisibility();
+	  this.textController?.render();
+  }
+	
+  private applyPinCursorPreference(): void {
+    this.el.classList.toggle(
+      "zm-root--normal-pin-cursors",
+      this.plugin.settings.normalizePinCursors === true,
+    );
   }
 
   public onIconLibraryChanged(): void {
@@ -2769,6 +2836,10 @@ export class MapInstance extends MarkdownRenderChild {
 
   onunload(): void {
 	this.plugin.unregisterMapInstance(this);
+	
+    this.textController?.destroy();
+    this.textController = null;
+
     if (this.zoomHudTimer !== null) {
       window.clearTimeout(this.zoomHudTimer);
       this.zoomHudTimer = null;
@@ -2850,7 +2921,8 @@ export class MapInstance extends MarkdownRenderChild {
   private async bootstrap(): Promise<void> {
     this.el.classList.add("zm-root");
     this.el.classList.toggle("zm-root--framepad", this.hasViewportFrame());
-	this.applyGlobalHoverPopoverStyleVars();
+		this.applyPinCursorPreference();
+	  this.applyGlobalHoverPopoverStyleVars();
     if (this.isCanvas()) this.el.classList.add("zm-root--canvas-mode");
     if (this.cfg.responsive) this.el.classList.add("zm-root--responsive");
 	
@@ -2973,6 +3045,11 @@ export class MapInstance extends MarkdownRenderChild {
     this.registerDomEvent(this.viewportEl, "wheel", (e: WheelEvent) => {
       const t = this.asElement(e.target);
       if (t?.closest(".popover")) return;
+
+      if (this.handleNumberPinWheel(e)) {
+        return;
+      }
+
       if (this.cfg.responsive) return;
       if (t?.closest(".zm-zoom-controls")) return;
 
@@ -3069,38 +3146,13 @@ export class MapInstance extends MarkdownRenderChild {
 
       if (e.key !== "Escape") return;
 	  
-      if (this.textMode === "move") {
-        this.finishTextBoxMove(false);
-        this.textMode = null;
-        this.activeTextLayerId = null;
-		this.activeTextBoxId = null;
-        this.renderTextDraft();
-        this.renderTextLayers();
+      if (this.textController?.handleEscape()) {
         this.closeMenu();
         return;
       }
 
       if (this.drawEditDrawingId) {
         this.stopEditDrawingGeometry(false);
-        this.closeMenu();
-        return;
-      }
-
-      if (this.textMode === "edit") {
-        this.stopTextEdit(true);
-        this.closeMenu();
-        return;
-      }
-      if (this.textMode === "draw-box" || this.textMode === "draw-lines") {
-        this.textMode = null;
-        this.activeTextLayerId = null;
-		this.activeTextBoxId = null;
-        this.textDrawStart = null;
-        this.textDrawPreview = null;
-        this.textLineStart = null;
-        this.textLinePreview = null;
-        this.renderTextDraft();
-		this.renderTextLayers();
         this.closeMenu();
         return;
       }
@@ -3236,14 +3288,14 @@ export class MapInstance extends MarkdownRenderChild {
     await this.applyActiveBaseAndOverlays();
     this.setupMeasureOverlay();
     this.setupDrawOverlay();
-	this.setupTextOverlay();
+	  this.setupTextOverlay();
 
     this.applyMeasureStyle();
 
     this.renderAll();
     this.ready = true;
-	this.plugin.markMapInstanceReady(this);
-	this.updateZoomControlsVisibility();
+	  this.plugin.markMapInstanceReady(this);
+	  this.updateZoomControlsVisibility();
   }
 
   private updateResponsiveAspectRatio(): void {
@@ -4191,7 +4243,7 @@ export class MapInstance extends MarkdownRenderChild {
     this.measuring = false;
     this.calibrating = false;
     this.drawingMode = null;
-    this.textMode = null;
+    this.textController?.handleEscape();
 
     this.gridAlignId = gridId;
     this.gridAlignOriginalSpacing =
@@ -4567,1351 +4619,129 @@ export class MapInstance extends MarkdownRenderChild {
     }
   }
   
-  private getTextLayerById(id: string | null): TextLayer | null {
-    if (!id || !this.data) return null;
-    return (this.data.textLayers ?? []).find((l) => l.id === id) ?? null;
-  }
-
-  private getTextBoxById(layerId: string | null, boxId: string | null): { layer: TextLayer; box: TextBox } | null {
-    const layer = this.getTextLayerById(layerId);
-    if (!layer || !boxId) return null;
-    const box = (layer.boxes ?? []).find((b) => b.id === boxId) ?? null;
-    if (!box) return null;
-    return { layer, box };
-  }
-  
-  private isTextLayerVisible(layer: TextLayer): boolean {
-    return layer.visible !== false;
-  }
-
-  private getTextBoxStyle(box: TextBox, layer?: TextLayer | null): TextLayerStyle {
-    const style = this.normalizeTextLayerStyle(box.style ?? layer?.style);
-    if (!box.style) box.style = { ...style };
-    return style;
-  }
-
-  private isTextBoxLocked(box: TextBox, layer?: TextLayer | null): boolean {
-    if (typeof box.locked === "boolean") return box.locked;
-    return !!layer?.locked;
-  }
-
-  private isTextBoxAutoFlow(box: TextBox, layer?: TextLayer | null): boolean {
-    if (typeof box.autoFlow === "boolean") return box.autoFlow;
-    return layer?.autoFlow !== false;
-  }
-
-  private isTextBoxAllowAngled(box: TextBox, layer?: TextLayer | null): boolean {
-    if (typeof box.allowAngledBaselines === "boolean") return box.allowAngledBaselines;
-    return !!layer?.allowAngledBaselines;
-  }
-
-  private defaultTextBoxAutoConfig(): TextBoxAutoConfig {
-    return {
-      lineGapPx: Math.round(this.defaultTextLayerStyle().fontSize * 1.35),
-      padLeft: 0,
-      padRight: 0,
-      padTop: 4,
-      padBottom: 4,
-    };
-  }
-
-  private buildAutoTextBoxLines(
-    rect: TextBox["rect"],
-    style: TextLayerStyle,
-    autoCfg: TextBoxAutoConfig,
-    existing?: TextBaseline[],
-  ): TextBaseline[] {
-    const minX = Math.min(rect.x0, rect.x1) * this.imgW;
-    const maxX = Math.max(rect.x0, rect.x1) * this.imgW;
-    const minY = Math.min(rect.y0, rect.y1) * this.imgH;
-    const maxY = Math.max(rect.y0, rect.y1) * this.imgH;
-
-    const padLeft = Math.max(0, autoCfg.padLeft ?? 0);
-    const padRight = Math.max(0, autoCfg.padRight ?? 0);
-    const padTop = Math.max(0, autoCfg.padTop ?? 0);
-    const padBottom = Math.max(0, autoCfg.padBottom ?? 0);
-
-    const x0Px = minX + padLeft;
-    const x1Px = maxX - padRight;
-    const usableTop = minY + padTop;
-    const usableBottom = maxY - padBottom;
-
-    const fontSize = style.fontSize;
-    const lineH =
-      Number.isFinite(autoCfg.lineGapPx) && autoCfg.lineGapPx > 1
-        ? autoCfg.lineGapPx
-        : (typeof style.lineHeight === "number" && style.lineHeight > 1
-            ? style.lineHeight
-            : Math.round(fontSize * 1.35));
-
-    const leading = Math.max(0, lineH - fontSize);
-    const ascent = Math.round(fontSize * 0.8);
-    const rise = ascent + Math.round(leading / 2);
-
-    const out: TextBaseline[] = [];
-    let y = usableTop + rise;
-    let idx = 0;
-
-    while (y <= usableBottom) {
-      out.push({
-        id: existing?.[idx]?.id ?? generateId("tln"),
-        x0: x0Px / this.imgW,
-        y0: y / this.imgH,
-        x1: x1Px / this.imgW,
-        y1: y / this.imgH,
-        text: existing?.[idx]?.text ?? "",
-      });
-      y += lineH;
-      idx += 1;
-    }
-
-    if (out.length === 0) {
-      const fallbackY = (minY + maxY) / 2;
-      out.push({
-        id: existing?.[0]?.id ?? generateId("tln"),
-        x0: x0Px / this.imgW,
-        y0: fallbackY / this.imgH,
-        x1: x1Px / this.imgW,
-        y1: fallbackY / this.imgH,
-        text: existing?.[0]?.text ?? "",
-      });
-    }
-
-    return out;
-  }
-
-  private regenerateAutoTextBoxLines(layer: TextLayer, box: TextBox): void {
-    if (box.mode !== "auto") return;
-    if (box.sourceDrawingKind === "polyline") return;
-	box.style = this.getTextBoxStyle(box, layer);
-    box.auto ??= this.defaultTextBoxAutoConfig();
-    box.lines = this.buildAutoTextBoxLines(box.rect, box.style, box.auto, box.lines);
-  }
-  
   private ensureTextData(): void {
     if (!this.data) return;
     this.data.textLayers ??= [];
-    for (const layer of this.data.textLayers) {
-      layer.boxes ??= [];
-      if (typeof layer.visible !== "boolean") layer.visible = true;
-      const legacyStyle = this.normalizeTextLayerStyle(layer.style);
-      for (const box of layer.boxes) {
-        box.style = this.normalizeTextLayerStyle(box.style ?? legacyStyle);
-        if (typeof box.autoFlow !== "boolean" && typeof layer.autoFlow === "boolean") {
-          box.autoFlow = layer.autoFlow;
-        }
-        if (typeof box.allowAngledBaselines !== "boolean" && typeof layer.allowAngledBaselines === "boolean") {
-          box.allowAngledBaselines = layer.allowAngledBaselines;
-        }
-        if (typeof box.locked !== "boolean" && typeof layer.locked === "boolean") {
-          box.locked = layer.locked;
-        }
-        if (box.mode === "auto") box.auto ??= this.defaultTextBoxAutoConfig();
-      }
-    }
-  }
-  
-  private defaultTextLayerStyle(): TextLayerStyle {
-    return {
-      fontFamily: "var(--font-text)",
-      fontSize: 14,
-      color: "var(--text-normal)",
-      fontWeight: "400",
-      baselineOffset: 0,
-      padLeft: 0,
-      padRight: 0,
-    };
-  }
-
-  private normalizeTextLayerStyle(style?: Partial<TextLayerStyle>): TextLayerStyle {
-    const s: TextLayerStyle = { ...this.defaultTextLayerStyle(), ...(style ?? {}) };
-
-    s.fontFamily = (s.fontFamily ?? "").trim() || "var(--font-text)";
-    s.color = (s.color ?? "").trim() || "var(--text-normal)";
-
-    if (!Number.isFinite(s.fontSize) || s.fontSize <= 1) s.fontSize = 14;
-    if (!Number.isFinite(s.baselineOffset ?? 0)) s.baselineOffset = 0;
-    if (!Number.isFinite(s.padLeft ?? 0) || (s.padLeft ?? 0) < 0) s.padLeft = 0;
-    if (!Number.isFinite(s.padRight ?? 0) || (s.padRight ?? 0) < 0) s.padRight = 0;
-
-    if (typeof s.italic !== "boolean") delete s.italic;
-    if (typeof s.letterSpacing !== "number" || !Number.isFinite(s.letterSpacing)) {
-      delete s.letterSpacing;
-    }
-    if (s.fontWeight != null) {
-      const fw = String(s.fontWeight).trim();
-      s.fontWeight = fw.length ? fw : undefined;
-    }
-
-    return s;
-  }
-  
-  private openTextBoxConfigModal(layer: TextLayer, box: TextBox): void {
-	box.style = this.getTextBoxStyle(box, layer);
-    new TextBoxConfigModal(this.app, box, (res) => {
-      if (res.action !== "save" || !this.data) return;
-      const target = (layer.boxes ?? []).find((b) => b.id === box.id);
-      if (!target) return;
-
-      target.name = res.box.name;
-      target.auto = res.box.auto;
-      target.style = this.normalizeTextLayerStyle(res.box.style ?? target.style ?? layer.style);
-      target.autoFlow = res.box.autoFlow !== false;
-      target.allowAngledBaselines = !!res.box.allowAngledBaselines;
-      target.locked = !!res.box.locked;
-
-      if (target.mode === "auto" && target.sourceDrawingKind !== "polyline") {
-        this.regenerateAutoTextBoxLines(layer, target);
-      }
-
-      void this.saveDataSoon();
-      this.renderTextLayers();
-    }).open();
-  }
-
-  private setupTextOverlay(): void {
-    const ns = "http://www.w3.org/2000/svg";
-	const doc = this.getOwnerDocument();
-
-    this.textSvgWrap = this.worldEl.createDiv({ cls: "zm-text" });
-
-    this.textSvg = doc.createElementNS(ns, "svg");
-    this.textSvg.classList.add("zm-text__svg");
-    this.textSvg.setAttribute("width", String(this.imgW));
-    this.textSvg.setAttribute("height", String(this.imgH));
-    this.textSvgWrap.appendChild(this.textSvg);
-
-    this.textGuidesLayer = doc.createElementNS(ns, "g");
-    this.textSvg.appendChild(this.textGuidesLayer);
-
-    this.textDraftLayer = doc.createElementNS(ns, "g");
-    this.textSvg.appendChild(this.textDraftLayer);
-
-    this.textTextLayer = doc.createElementNS(ns, "g");
-    this.textSvg.appendChild(this.textTextLayer);
-
-    this.textHitEl = this.worldEl.createDiv({ cls: "zm-text-hitboxes" });
-    this.textEditEl = this.worldEl.createDiv({ cls: "zm-text-edit" });
-	this.updateTextHitboxInteractivity();
-
-    // Text width measurement (CSS variables supported)
-    this.textMeasureSpan = this.viewportEl.createSpan({ cls: "zm-text-measure" });
-  }
-  
-  private updateTextHitboxInteractivity(): void {
-    if (!this.textHitEl) return;
-    const passive = this.measuring || this.calibrating;
-    this.textHitEl.classList.toggle("zm-text-hitboxes--passive", passive);
   }
 
   private renderTextLayers(): void {
-    if (!this.data || !this.textSvg) return;
-
-    const enabled = !!this.plugin.settings.enableTextLayers;
-    this.ensureTextData();
-
-    // If disabled: fully hide / disable
-    if (!enabled) {
-      this.textGuidesLayer.innerHTML = "";
-      this.textDraftLayer.innerHTML = "";
-      this.textTextLayer.innerHTML = "";
-      this.textHitEl.empty();
-      this.stopTextEdit(false);
-      return;
-
-    }
-
-    // Keep SVG in sync with image size
-    this.textSvg.setAttribute("width", String(this.imgW));
-    this.textSvg.setAttribute("height", String(this.imgH));
-
-    this.textGuidesLayer.innerHTML = "";
-    this.textTextLayer.innerHTML = "";
-    this.textHitEl.empty();
-	this.updateTextHitboxInteractivity();
-
-    const ns = "http://www.w3.org/2000/svg";
-	const doc = this.getOwnerDocument();
-
-    const abs = (nx: number, ny: number) => ({ x: nx * this.imgW, y: ny * this.imgH });
-    const rectAbs = (r: { x0: number; y0: number; x1: number; y1: number }) => {
-      const x = Math.min(r.x0, r.x1) * this.imgW;
-      const y = Math.min(r.y0, r.y1) * this.imgH;
-      const w = Math.abs(r.x1 - r.x0) * this.imgW;
-      const h = Math.abs(r.y1 - r.y0) * this.imgH;
-      return { x, y, w, h };
-    };
-
-    const layers = this.data.textLayers ?? [];
-    for (const layer of layers) {
-	  if (!this.isTextLayerVisible(layer)) continue;
-      const activeBase = this.getActiveBasePath();
-      if (layer.boundBase && layer.boundBase !== activeBase) continue;
-	  const boxes = layer.boxes ?? [];
-
-      for (const box of boxes) {
-        const r = rectAbs(box.rect);
-        const hb = this.textHitEl.createDiv({ cls: "zm-text-hitbox" });
-        hb.dataset.layerId = layer.id;
-        hb.dataset.boxId = box.id;
-        hb.style.left = `${r.x}px`;
-        hb.style.top = `${r.y}px`;
-        hb.style.width = `${r.w}px`;
-        hb.style.height = `${r.h}px`;
-        hb.ondragstart = (ev) => ev.preventDefault();
-
-        const moveActive =
-          this.textMode === "move" &&
-          this.activeTextLayerId === layer.id &&
-          this.activeTextBoxId === box.id;
-        if (moveActive) hb.classList.add("zm-text-hitbox--move");
-        else hb.classList.remove("zm-text-hitbox--move");
-
-        hb.addEventListener("pointerdown", (e: PointerEvent) => {
-          if (!this.data) return;
-          if (e.button !== 0) return;
-          if (!this.plugin.settings.enableTextLayers) return;
-          if (this.isTextBoxLocked(box, layer)) return;
-          if (!(this.textMode === "move" && this.activeTextLayerId === layer.id && this.activeTextBoxId === box.id)) return;
-          e.preventDefault();
-          e.stopPropagation();
-          this.plugin.setActiveMap(this);
-          const p = this.mouseEventToWorldNorm(e);
-          this.startTextBoxMove(layer.id, box.id, p, e.pointerId, hb);
-        });
-
-        hb.addEventListener("dblclick", (e: MouseEvent) => {
-          if (this.drawingMode) {
-            e.preventDefault();
-            e.stopPropagation();
-            this.onDblClickViewport(e);
-            return;
-          }
-          e.stopPropagation();
-        });
-
-        hb.addEventListener("click", (e: MouseEvent) => {
-          if (this.textMode === "draw-box") {
-            e.preventDefault();
-            e.stopPropagation();
-            this.handleTextBoxDrawClick(e);
-            return;
-          }
-
-          if (this.drawingMode) {
-            e.preventDefault();
-            e.stopPropagation();
-            this.handleDrawClick(e);
-            return;
-          }
-
-          e.stopPropagation();
-          if (this.suppressTextClickOnce) return;
-
-          if (this.textMode === "move" && this.activeTextLayerId === layer.id && this.activeTextBoxId === box.id) {
-            return;
-          }
-
-          if (this.textMode === "draw-lines" && this.activeTextLayerId === layer.id && this.activeTextBoxId === box.id) {
-            this.onTextDrawLineClick(layer, box, e);
-            return;
-          }
-
-          this.onTextBoxClick(layer, box, e);
-        });
-		
-        hb.addEventListener("contextmenu", (e: MouseEvent) => {
-          // During measuring / calibration, text hitboxes should behave as if
-          // they were not there. Let the event bubble to the viewport/menu
-          // handlers instead of forwarding textbox-specific behavior.
-          if (this.measuring || this.calibrating) {
-            return;
-          }
-
-          // Text hitboxes should not have their own context menu.
-          // Instead, forward the right click to whatever is underneath
-          // (drawings, markers, or the viewport itself).
-          e.preventDefault();
-          e.stopPropagation();
-          this.forwardContextMenuPastTextHitbox(e);
-        });
-
-        const showNow =
-          (this.textMode === "draw-lines" || this.textMode === "move") &&
-          this.activeTextLayerId === layer.id &&
-          this.activeTextBoxId === box.id;
-
-        if (showNow) {
-          const rect = doc.createElementNS(ns, "rect");
-          rect.classList.add("zm-text-guide-rect");
-          rect.classList.add("zm-text-guide--active");
-          rect.setAttribute("x", String(r.x));
-          rect.setAttribute("y", String(r.y));
-          rect.setAttribute("width", String(r.w));
-          rect.setAttribute("height", String(r.h));
-          this.textGuidesLayer.appendChild(rect);
-
-          for (const ln of box.lines ?? []) {
-            const a = abs(ln.x0, ln.y0);
-            const b = abs(ln.x1, ln.y1);
-
-            const line = doc.createElementNS(ns, "line");
-            line.classList.add("zm-text-guide-line");
-            line.classList.add("zm-text-guide--active");
-            line.setAttribute("x1", String(a.x));
-            line.setAttribute("y1", String(a.y));
-            line.setAttribute("x2", String(b.x));
-            line.setAttribute("y2", String(b.y));
-            this.textGuidesLayer.appendChild(line);
-          }
-        }
-
-        const isEditingThis =
-          this.textMode === "edit" &&
-          this.activeTextLayerId === layer.id &&
-          this.activeTextBoxId === box.id;
-        if (isEditingThis) continue;
-
-        const st = this.getTextBoxStyle(box, layer);
-        for (const ln of box.lines ?? []) {
-          const txt = (ln.text ?? "").trimEnd();
-          if (!txt) continue;
-
-          const a = abs(ln.x0, ln.y0);
-          const b = abs(ln.x1, ln.y1);
-
-          const dx = b.x - a.x;
-          const dy = b.y - a.y;
-          const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
-
-          const padLeft = st.padLeft ?? 0;
-          const x = a.x + padLeft;
-          const y = a.y;
-
-          const t = doc.createElementNS(ns, "text");
-          t.setAttribute("x", String(x));
-          t.setAttribute("y", String(y));
-          t.textContent = txt;
-
-          t.style.fill = st.color;
-          t.style.fontFamily = st.fontFamily;
-          t.style.fontSize = `${st.fontSize}px`;
-          if (st.fontWeight) t.style.fontWeight = st.fontWeight;
-          if (st.italic) t.classList.add("zm-text-italic");
-          if (typeof st.letterSpacing === "number") t.style.letterSpacing = `${st.letterSpacing}px`;
-
-          if (Math.abs(angleDeg) > 0.01) {
-            t.setAttribute("transform", `rotate(${angleDeg} ${x} ${y})`);
-          }
-
-          this.textTextLayer.appendChild(t);
-        }
-      }
-    }
-
-    this.renderTextDraft();
+    this.textController?.render();
   }
 
   private renderTextDraft(): void {
-    if (!this.textDraftLayer) return;
-    this.textDraftLayer.innerHTML = "";
-	const doc = this.getOwnerDocument();
-
-    const enabled = !!this.plugin.settings.enableTextLayers;
-    if (!enabled) return;
-
-    const ns = "http://www.w3.org/2000/svg";
-    const abs = (nx: number, ny: number) => ({ x: nx * this.imgW, y: ny * this.imgH });
-
-    // Box preview while creating a new text box
-    if (this.textMode === "draw-box" && this.textDrawStart && this.textDrawPreview) {
-      const a = abs(this.textDrawStart.x, this.textDrawStart.y);
-      const b = abs(this.textDrawPreview.x, this.textDrawPreview.y);
-      const x = Math.min(a.x, b.x);
-      const y = Math.min(a.y, b.y);
-      const w = Math.abs(a.x - b.x);
-      const h = Math.abs(a.y - b.y);
-
-      const rect = doc.createElementNS(ns, "rect");
-      rect.classList.add("zm-text-guide-rect");
-	  rect.classList.add("zm-text-guide--active");
-      rect.setAttribute("x", String(x));
-      rect.setAttribute("y", String(y));
-      rect.setAttribute("width", String(w));
-      rect.setAttribute("height", String(h));
-      this.textDraftLayer.appendChild(rect);
-    }
-
-    // Line preview while drawing baselines
-    if (this.textMode === "draw-lines" && this.textLineStart && this.textLinePreview) {
-      const a = abs(this.textLineStart.x, this.textLineStart.y);
-      const b = abs(this.textLinePreview.x, this.textLinePreview.y);
-
-      const line = doc.createElementNS(ns, "line");
-      line.classList.add("zm-text-guide-draft");
-	  line.classList.add("zm-text-guide--active");
-      line.setAttribute("x1", String(a.x));
-      line.setAttribute("y1", String(a.y));
-      line.setAttribute("x2", String(b.x));
-      line.setAttribute("y2", String(b.y));
-      this.textDraftLayer.appendChild(line);
-    }
+    this.textController?.render();
   }
 
-  private onTextBoxClick(layer: TextLayer, box: TextBox, ev: MouseEvent): void {
-    if (!this.data) return;
-    if (!this.plugin.settings.enableTextLayers) return;
-
-    if (this.isTextBoxLocked(box, layer)) {
-      new Notice("Text box is locked.", 1500);
-      return;
-    }
-
-    const lines = box.lines ?? [];
-    if (lines.length === 0) {
-      new Notice("No baselines in this text box yet. Use 'draw lines' first.", 3000);
-      return;
-    }
-
-    const p = this.mouseEventToWorldNorm(ev);
-    this.startTextEdit(layer.id, box.id, p);
-  }
-
-  private mouseEventToWorldNorm(ev: MouseEvent): Point {
-    const vpRect = this.viewportEl.getBoundingClientRect();
-    const vx = ev.clientX - vpRect.left;
-    const vy = ev.clientY - vpRect.top;
-    const wx = (vx - this.tx) / this.scale;
-    const wy = (vy - this.ty) / this.scale;
-    return {
-      x: clamp(wx / this.imgW, 0, 1),
-      y: clamp(wy / this.imgH, 0, 1),
-    };
+  private updateTextHitboxInteractivity(): void {
+    this.textController?.refreshInteractivity();
   }
   
-  private clampTextBoxDelta(
-    rect: TextBox["rect"],
-    dx: number,
-    dy: number,
-  ): { dx: number; dy: number } {
-    const minX = Math.min(rect.x0, rect.x1);
-    const maxX = Math.max(rect.x0, rect.x1);
-    const minY = Math.min(rect.y0, rect.y1);
-    const maxY = Math.max(rect.y0, rect.y1);
-
-    const dxClamped = clamp(dx, -minX, 1 - maxX);
-    const dyClamped = clamp(dy, -minY, 1 - maxY);
-    return { dx: dxClamped, dy: dyClamped };
-  }
-
-  private startTextBoxMove(layerId: string, boxId: string, start: Point, pointerId: number, host: HTMLElement): void {
-    const found = this.getTextBoxById(layerId, boxId);
-    if (!found) return;
-    const { layer, box } = found;
-    if (layer.visible === false) layer.visible = true;
-
-    this.stopTextEdit(true);
-	this.finishTextBoxMove(false);
-    this.measuring = false;
-    this.calibrating = false;
-    this.drawingMode = null;
-
-    this.textMode = "move";
-    this.activeTextLayerId = layerId;
-	this.activeTextBoxId = boxId;
-
-    this.textMoveDragging = true;
-    this.textMovePointerId = pointerId;
-    this.textMoveStart = start;
-    this.textMoveOrig = {
-      rect: { ...box.rect },
-      lines: (box.lines ?? []).map((ln) => ({ ...ln })),
-    };
-
-    host.classList.add("zm-text-hitbox--dragging");
-    this.getOwnerBody().classList.add("zm-cursor-move-grabbing");
-    host.setPointerCapture?.(pointerId);
-  }
-
-  private updateTextBoxMove(cur: Point): void {
-    if (!this.data) return;
-    if (!this.textMoveDragging || !this.textMoveStart || !this.textMoveOrig || !this.activeTextLayerId || !this.activeTextBoxId) return;
-
-    const found = this.getTextBoxById(this.activeTextLayerId, this.activeTextBoxId);
-    if (!found) return;
-    const { layer, box } = found;
-    if (this.isTextBoxLocked(box, layer)) return;
-
-    const dxRaw = cur.x - this.textMoveStart.x;
-    const dyRaw = cur.y - this.textMoveStart.y;
-    const { dx, dy } = this.clampTextBoxDelta(this.textMoveOrig.rect, dxRaw, dyRaw);
-
-    box.rect = {
-      x0: this.textMoveOrig.rect.x0 + dx,
-      y0: this.textMoveOrig.rect.y0 + dy,
-      x1: this.textMoveOrig.rect.x1 + dx,
-      y1: this.textMoveOrig.rect.y1 + dy,
-    };
-
-    const srcLines = this.textMoveOrig.lines;
-    box.lines ??= [];
-    if (box.lines.length !== srcLines.length) {
-      const byId = new Map(box.lines.map((ln) => [ln.id, ln]));
-      box.lines = srcLines.map((s) => {
-        const existing = byId.get(s.id);
-        return existing ?? { ...s };
-      });
+  private setupTextOverlay(): void {
+    if (this.textController) {
+      this.textController.setup();
+      return;
     }
 
-    for (let i = 0; i < srcLines.length; i += 1) {
-      const s = srcLines[i];
-      const ln = box.lines[i];
-      ln.x0 = s.x0 + dx;
-      ln.y0 = s.y0 + dy;
-      ln.x1 = s.x1 + dx;
-      ln.y1 = s.y1 + dy;
-    }
+    this.textController = new TextLayerController({
+      app: this.app,
 
-    this.renderTextLayers();
-  }
+      getWorldEl: () => this.worldEl,
+      getViewportEl: () => this.viewportEl,
 
-  private finishTextBoxMove(commit: boolean): void {
-    if (!this.textMoveDragging) return;
-    this.textMoveDragging = false;
-    this.textMovePointerId = null;
-    this.textMoveStart = null;
-    this.textMoveOrig = null;
-    this.getOwnerBody().classList.remove("zm-cursor-move-grabbing");
+      getImageSize: () => ({
+        width: this.imgW,
+        height: this.imgH,
+      }),
 
-    this.textHitEl?.querySelectorAll(".zm-text-hitbox--dragging").forEach((el) => el.classList.remove("zm-text-hitbox--dragging"));
+      getTransform: () => ({
+        scale: this.scale,
+        tx: this.tx,
+        ty: this.ty,
+      }),
 
-    if (commit) {
-      void this.saveDataSoon();
-    }
-  }
+      getActiveBasePath: () => this.getActiveBasePath(),
 
-  private startTextEdit(layerId: string, boxId: string, focus?: Point): void {
-    if (!this.data) return;
+      getTextLayers: () => this.data?.textLayers ?? [],
+      ensureTextLayers: () => {
+        this.ensureTextData();
+        return this.data?.textLayers ?? [];
+      },
 
-    // Close other modes
-    this.measuring = false;
-    this.calibrating = false;
-    this.drawingMode = null;
-	this.finishTextBoxMove(false);
+      isTextFeatureEnabled: () => !!this.plugin.settings.enableTextLayers,
+      isMeasuring: () => this.measuring,
+      isCalibrating: () => this.calibrating,
+      isDrawing: () => !!this.drawingMode,
 
-    this.stopTextEdit(true);
+      stopMeasuring: () => {
+        this.measuring = false;
+        this.measurePreview = null;
+        this.renderMeasure();
+      },
 
-    this.textMode = "edit";
-    this.activeTextLayerId = layerId;
-	this.activeTextBoxId = boxId;
-    this.textDirty = false;
+      stopCalibrating: () => {
+        this.calibrating = false;
+        this.calibPts = [];
+        this.calibPreview = null;
+        this.renderCalibrate();
+      },
 
-    const found = this.getTextBoxById(layerId, boxId);
-    if (!found) return;
-    const { layer, box } = found;
+      stopDrawing: () => {
+        this.drawingMode = null;
+        this.drawingActiveLayerId = null;
+        this.drawRectStart = null;
+        this.drawCircleCenter = null;
+        this.drawPolygonPoints = [];
+        this.drawDraftLayer?.empty();
+      },
 
-    if (this.isTextBoxLocked(box, layer)) return;
-
-	box.lines ??= [];
-	
-    if (typeof box.autoFlow !== "boolean") box.autoFlow = this.isTextBoxAutoFlow(box, layer);
-    if (typeof box.allowAngledBaselines !== "boolean") box.allowAngledBaselines = this.isTextBoxAllowAngled(box, layer);
-    box.style = this.getTextBoxStyle(box, layer);
-
-    this.textEditEl.empty();
-    this.textInputs.clear();
-
-    const st = box.style;
-
-    const sorted = [...(box.lines ?? [])].sort((a, b) => {
-      const ay = (a.y0 + a.y1) / 2;
-      const by = (b.y0 + b.y1) / 2;
-      return ay - by || a.x0 - b.x0;
+      saveSoon: () => this.saveDataSoon(),
+      requestMapRender: () => this.renderTextLayers(),
+      forwardContextMenuPastTextHitbox: (event) =>
+        this.forwardContextMenuPastTextHitbox(event),
+      activateMap: () => this.plugin.setActiveMap(this),
     });
-    box.lines = sorted;
 
-    for (let i = 0; i < box.lines.length; i += 1) {
-      const ln = box.lines[i];
+    this.textController.setup();
+  }
 
-      const ax0 = ln.x0 * this.imgW;
-      const ay0 = ln.y0 * this.imgH;
-      const ax1 = ln.x1 * this.imgW;
-      const ay1 = ln.y1 * this.imgH;
+  private startDrawNewTextBox(
+    layerId: string,
+    mode: "custom" | "auto",
+  ): void {
+    this.textController?.startDrawNewTextBox(layerId, mode);
+  }
 
-      const dx = ax1 - ax0;
-      const dy = ay1 - ay0;
-      const len = Math.max(1, Math.hypot(dx, dy));
-      const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+  private openTextBoxConfigModal(
+    layer: TextLayer,
+    box: TextBox,
+  ): void {
+    this.textController?.openTextBoxConfigModal(layer, box);
+  }
 
-      // Line box sizing (prevents vertical clipping)
-      const fontSize = st.fontSize;
-      const lineH =
-        typeof st.lineHeight === "number" && st.lineHeight > 1
-          ? st.lineHeight
-          : Math.round(fontSize * 1.35);
-
-      // Approx baseline alignment:
-      // CSS line-height adds leading split above/below -> baseline shifts down by leading/2.
-      const leading = Math.max(0, lineH - fontSize);
-      const ascent = Math.round(fontSize * 0.8);
-      const rise = ascent + Math.round(leading / 2);
-
-      const ux = dx / len;
-      const uy = dy / len;
-      const nx = -uy;
-      const ny = ux;
-
-      const row = this.textEditEl.createDiv({ cls: "zm-text-line" });
-
-      // Move the input box "above" the baseline so text sits on the line.
-      row.style.left = `${ax0 - nx * rise}px`;
-      row.style.top = `${ay0 - ny * rise}px`;
-
-      row.style.width = `${len}px`;
-      row.style.height = `${lineH}px`;
-      row.style.transform = `rotate(${angle}deg)`;
-
-      const input = row.createEl("input", { cls: "zm-text-input" });
-      input.type = "text";
-      input.value = ln.text ?? "";
-
-      input.style.height = `${lineH}px`;
-      input.style.lineHeight = `${lineH}px`;
-
-      input.style.fontFamily = st.fontFamily;
-      input.style.fontSize = `${st.fontSize}px`;
-      input.style.color = st.color;
-      if (st.fontWeight) input.style.fontWeight = st.fontWeight;
-      if (st.italic) input.classList.add("zm-text-italic");
-      if (typeof st.letterSpacing === "number") input.style.letterSpacing = `${st.letterSpacing}px`;
-      input.style.paddingLeft = `${st.padLeft ?? 0}px`;
-      input.style.paddingRight = `${st.padRight ?? 0}px`;
-
-      // Prevent viewport handlers (pan/zoom/add-marker) from interfering
-      input.addEventListener("pointerdown", (e) => e.stopPropagation());
-      input.addEventListener("click", (e) => e.stopPropagation());
-      input.addEventListener("dblclick", (e) => e.stopPropagation());
-      input.addEventListener("contextmenu", (e) => e.stopPropagation());
-
-      input.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") {
-          e.preventDefault();
-          e.stopPropagation();
-          this.stopTextEdit(true);
-          return;
-        }
-		
-		if (e.key === "Backspace" && this.isTextBoxAutoFlow(box, layer)) {
-        const selStart = input.selectionStart ?? 0;
-        const selEnd = input.selectionEnd ?? selStart;
-
-        // If caret is at the start of this baseline line:
-        // move to previous line (like deleting a newline in a textarea).
-        if (selStart === 0 && selEnd === 0 && i > 0) {
-          e.preventDefault();
-          e.stopPropagation();
-
-          const prev = this.getTextInputByIndex(i - 1);
-          if (!prev) return;
-
-          const joinPos = prev.value.length;
-
-          prev.focus();
-          prev.setSelectionRange(joinPos, joinPos);
-
-          // Try to pull words up from this line into the previous one
-          // (removes the "implicit newline" as much as it fits).
-          this.textDirty = true;
-          this.reflowTextBox(box, st, i - 1, { advanceFocus: false });
-          this.scheduleTextSave();
-
-          // Ensure caret stays at the join position after reflow updates values.
-          window.setTimeout(() => {
-            if (this.textMode !== "edit") return;
-            const pos = Math.min(joinPos, prev.value.length);
-            prev.focus();
-            prev.setSelectionRange(pos, pos);
-          }, 0);
-
-          return;
-        }
-      }
-
-        // Jump between baselines
-        if (e.key === "Enter") {
-          e.preventDefault();
-          e.stopPropagation();
-          const next = this.getTextInputByIndex(i + 1);
-          next?.focus();
-          return;
-        }
-
-        if (e.key === "ArrowDown") {
-          const next = this.getTextInputByIndex(i + 1);
-          if (next) {
-            e.preventDefault();
-            next.focus();
-          }
-          return;
-        }
-        if (e.key === "ArrowUp") {
-          const prev = this.getTextInputByIndex(i - 1);
-          if (prev) {
-            e.preventDefault();
-            prev.focus();
-          }
-          return;
-        }
-      });
-
-      input.addEventListener("input", () => {
-	  if (this.isTextBoxLocked(box, layer)) {
-		input.value = ln.text ?? "";
-		new Notice("Text box is locked.", 1200);
-		return;
-	  }
-	  
-        // Fixed-lines mode: do NOT reflow between baselines.
-        if (!this.isTextBoxAutoFlow(box, layer)) {
-          ln.text = input.value;
-          this.textDirty = true;
-          this.scheduleTextSave();
-          return;
-        }
-
-	  // If the user is typing at the end of the line, we can safely advance focus on overflow.
-	  const selStart = input.selectionStart ?? input.value.length;
-	  const selEnd = input.selectionEnd ?? selStart;
-	  const hasSelection = selEnd !== selStart;
-	  const atEnd = !hasSelection && selStart === input.value.length;
-
-	  ln.text = input.value;
-	  this.textDirty = true;
-
-	  const move = this.reflowTextBox(box, st, i, { advanceFocus: atEnd });
-	  this.scheduleTextSave();
-
-	  if (move.advance) {
-		window.setTimeout(() => {
-		  if (this.textMode !== "edit") return;
-		  const next = this.getTextInputByIndex(move.advance!.toIndex);
-		  if (!next) return;
-
-		  next.focus();
-
-		  const pos = Math.min(move.advance!.caret, next.value.length);
-		  next.setSelectionRange(pos, pos);
-		}, 0);
-	  }
-	});
-
-      this.textInputs.set(ln.id, input);
-    }
-
-    this.installTextOutsideClickHandler();
-
-    // Focus nearest line (or first)
-    if (focus) {
-      this.focusNearestBaseline(box, focus);
-    } else {
-      this.getTextInputByIndex(0)?.focus();
-    }
-
-    // Hide static SVG text for the active layer
-    this.renderTextLayers();
+  private applyDrawingAsTextBox(
+    drawing: Drawing,
+    mode: "custom" | "auto",
+  ): void {
+    this.textController?.applyDrawingAsTextBox(drawing, mode);
   }
 
   private stopTextEdit(save: boolean): void {
-    if (this.textMode !== "edit") return;
+    this.textController?.stopEditing(save);
+  }
 
-    this.textMode = null;
-    this.activeTextLayerId = null;
-    this.activeTextBoxId = null;
+  private finishTextBoxMove(commit: boolean): void {
+    if (!this.textController) return;
 
-    this.textInputs.clear();
-    this.textEditEl.empty();
-
-    this.textOutsideCleanup?.();
-    this.textOutsideCleanup = null;
-
-    if (save) {
-      this.flushTextSaveNow();
+    if (commit) {
+      this.textController.stopMoveMode(true);
     } else {
-      if (this.textSaveTimer !== null) {
-        window.clearTimeout(this.textSaveTimer);
-        this.textSaveTimer = null;
-      }
-      this.textDirty = false;
+      this.textController.stopMoveMode(false);
     }
-
-    this.renderTextLayers();
-  }
-
-  private installTextOutsideClickHandler(): void {
-    this.textOutsideCleanup?.();
-    this.textOutsideCleanup = null;
-
-    const doc = this.el.ownerDocument;
-
-    const handler = (ev: PointerEvent) => {
-      if (this.textMode !== "edit") return;
-
-      const t = ev.target;
-      if (!isNodeLike(t)) return;
-
-      if (this.textEditEl.contains(t)) return;
-	  if (this.isOwnerElement(t) && t.closest(".zm-text-hitbox")) return;
-
-      if (this.activeTextLayerId && this.activeTextBoxId) {
-        const hb = this.textHitEl.querySelector(
-          `.zm-text-hitbox[data-layer-id="${this.activeTextLayerId}"][data-box-id="${this.activeTextBoxId}"]`,
-        );
-        if (hb && hb.contains(t)) return;
-      }
-
-      this.stopTextEdit(true);
-    };
-
-    doc.addEventListener("pointerdown", handler, { capture: true });
-    this.textOutsideCleanup = () => {
-      doc.removeEventListener("pointerdown", handler, true);
-    };
-  }
-
-  private getTextInputByIndex(index: number): HTMLInputElement | null {
-    const found = this.getTextBoxById(this.activeTextLayerId, this.activeTextBoxId);
-    if (!found) return null;
-    const ln = found.box.lines?.[index];
-    if (!ln) return null;
-    return this.textInputs.get(ln.id) ?? null;
-  }
-
-  private focusNearestBaseline(box: TextBox, p: Point): void {
-    if (!box.lines?.length) return;
-
-    const py = p.y;
-    let bestIdx = 0;
-    let bestDist = Infinity;
-
-    for (let i = 0; i < box.lines.length; i += 1) {
-      const ln = box.lines[i];
-      const y = (ln.y0 + ln.y1) / 2;
-      const d = Math.abs(y - py);
-      if (d < bestDist) {
-        bestDist = d;
-        bestIdx = i;
-      }
-    }
-
-    this.getTextInputByIndex(bestIdx)?.focus();
-  }
-
-  private scheduleTextSave(delayMs = 900): void {
-    if (!this.data) return;
-
-    if (this.textSaveTimer !== null) window.clearTimeout(this.textSaveTimer);
-    this.textSaveTimer = window.setTimeout(() => {
-      this.textSaveTimer = null;
-      if (!this.textDirty) return;
-      void this.saveDataSoon().then(() => {
-        this.textDirty = false;
-      });
-    }, delayMs);
-  }
-
-  private flushTextSaveNow(): void {
-    if (!this.data) return;
-
-    if (this.textSaveTimer !== null) {
-      window.clearTimeout(this.textSaveTimer);
-      this.textSaveTimer = null;
-    }
-    if (!this.textDirty) return;
-
-    void this.saveDataSoon().then(() => {
-      this.textDirty = false;
-    });
-  }
-
-  private measureTextWidthPx(style: TextLayerStyle, text: string): number {
-    const span = this.textMeasureSpan;
-    if (!span) return text.length * (style.fontSize ?? 14);
-
-    span.style.fontFamily = style.fontFamily;
-    span.style.fontSize = `${style.fontSize}px`;
-    span.style.fontWeight = style.fontWeight ?? "400";
-    span.style.letterSpacing =
-      typeof style.letterSpacing === "number" ? `${style.letterSpacing}px` : "normal";
-
-    span.textContent = text || "";
-    return span.getBoundingClientRect().width;
-  }
-
-  private lineCapacityPx(style: TextLayerStyle, ln: TextBaseline): number {
-	const ax0 = ln.x0 * this.imgW;
-    const ay0 = ln.y0 * this.imgH;
-    const ax1 = ln.x1 * this.imgW;
-    const ay1 = ln.y1 * this.imgH;
-    const len = Math.hypot(ax1 - ax0, ay1 - ay0);
-
-    const cap = len - (style.padLeft ?? 0) - (style.padRight ?? 0);
-    return Math.max(10, cap);
-  }
-
-  private splitToFit(
-    style: TextLayerStyle,
-    ln: TextBaseline,
-    text: string,
-  ): { fit: string; rest: string; overflowed: boolean; boundaryOnly: boolean } {
-    const cap = this.lineCapacityPx(style, ln);
-    const st = style;
-
-    if (this.measureTextWidthPx(st, text) <= cap) {
-      return { fit: text, rest: "", overflowed: false, boundaryOnly: false };
-    }
-
-    // Try to split on spaces (word wrap)
-    for (let i = text.length - 1; i >= 0; i -= 1) {
-      if (text[i] !== " ") continue;
-      const left = text.slice(0, i).trimEnd();
-      const right = text.slice(i + 1).trimStart();
-      if (!left) continue;
-
-      if (this.measureTextWidthPx(st, left) <= cap) {
-        return { fit: left, rest: right, overflowed: true, boundaryOnly: right.length === 0 };
-      }
-    }
-
-    // Character wrap
-    let lo = 0;
-    let hi = text.length;
-    while (lo < hi) {
-      const mid = Math.ceil((lo + hi) / 2);
-      const left = text.slice(0, mid);
-      if (this.measureTextWidthPx(st, left) <= cap) lo = mid;
-      else hi = mid - 1;
-    }
-
-    const fit = text.slice(0, lo).trimEnd();
-    const rest = text.slice(lo).trimStart();
-    return { fit, rest, overflowed: true, boundaryOnly: false };
-  }
-
-  private pullWord(text: string): { word: string; rest: string } | null {
-    const s = text.trimStart();
-    if (!s) return null;
-
-    const m = /^(\S+)\s*(.*)$/.exec(s);
-    if (!m) return null;
-
-    return { word: m[1] ?? "", rest: m[2] ?? "" };
-  }
-
-  private reflowTextBox(
-  box: TextBox,
-  style: TextLayerStyle,
-  startIndex: number,
-  opts?: { advanceFocus?: boolean },
-): { advance?: { toIndex: number; caret: number } } {
-  if (!box.lines?.length) return {};
-
-  let advance: { toIndex: number; caret: number } | undefined;
-
-  // 1) Push overflow forward from startIndex
-  for (let i = startIndex; i < box.lines.length; i += 1) {
-    const ln = box.lines[i];
-    const txt = ln.text ?? "";
-	const { fit, rest, overflowed, boundaryOnly } = this.splitToFit(style, ln, txt);
-
-    if (!overflowed) {
-      ln.text = fit;
-      continue;
-    }
-
-    ln.text = fit;
-
-    const next = box.lines[i + 1];
-    if (!next) {
-      new Notice("No more baselines in this text box.", 1500);
-      continue;
-    }
-
-    if (rest) {
-      const nextTxt = (next.text ?? "").trimStart();
-      next.text = (rest + (nextTxt ? " " + nextTxt : "")).trimEnd();
-    }
-
-    // Suggest focus move only for the line that the user is actively typing in
-    if (!advance && i === startIndex && opts?.advanceFocus) {
-      advance = { toIndex: i + 1, caret: boundaryOnly ? 0 : rest.length };
-    }
-  }
-
-  // 2) Pull words up to fill gaps
-  for (let i = startIndex; i < box.lines.length - 1; i += 1) {
-    const cur = box.lines[i];
-    const next = box.lines[i + 1];
-    if (!next) continue;
-
-    while (true) {
-      const pick = this.pullWord(next.text ?? "");
-      if (!pick) break;
-
-      const candidate = (cur.text ?? "").trimEnd();
-      const joined = candidate ? `${candidate} ${pick.word}` : pick.word;
-
-      if (this.measureTextWidthPx(style, joined) <= this.lineCapacityPx(style, cur)) {
-        cur.text = joined;
-        next.text = pick.rest.trimStart();
-      } else {
-        break;
-      }
-    }
-  }
-
-  // Sync DOM inputs from data (keeps active selection stable)
-  this.syncInputsFromBox(box);
-
-  return { advance };
-}
-
-  private syncInputsFromBox(box: TextBox): void {
-    const active = this.el.ownerDocument.activeElement;
-
-    for (const ln of box.lines ?? []) {
-      const input = this.textInputs.get(ln.id);
-      if (!input) continue;
-
-      const want = ln.text ?? "";
-      if (input.value === want) continue;
-
-      if (active === input) {
-        const selStart = input.selectionStart ?? want.length;
-        const selEnd = input.selectionEnd ?? want.length;
-
-        input.value = want;
-
-        const s = Math.min(selStart, want.length);
-        const e = Math.min(selEnd, want.length);
-        input.setSelectionRange(s, e);
-      } else {
-        input.value = want;
-      }
-    }
-  }
-
-  private onTextDrawLineClick(layer: TextLayer, box: TextBox, ev: MouseEvent): void {
-    if (!this.data) return;
-
-    if (this.isTextBoxLocked(box, layer)) {
-      new Notice("Text box is locked.", 1500);
-      return;
-    }
-
-    const p = this.mouseEventToWorldNorm(ev);
-
-    // Start point
-    if (!this.textLineStart) {
-      this.textLineStart = p;
-      this.textLinePreview = p;
-      this.renderTextDraft();
-      return;
-    }
-
-    // End point
-    const a = this.textLineStart;
-    const b = p;
-
-    const rect = box.rect;
-    const minX = Math.min(rect.x0, rect.x1);
-    const maxX = Math.max(rect.x0, rect.x1);
-    const minY = Math.min(rect.y0, rect.y1);
-    const maxY = Math.max(rect.y0, rect.y1);
-
-    let x0 = a.x;
-    let y0 = a.y;
-    let x1 = b.x;
-    let y1 = b.y;
-
-    const allowAngled = this.isTextBoxAllowAngled(box, layer);
-    const freeAngle = allowAngled && ev.ctrlKey;
-
-    if (!freeAngle) {
-      const y = (y0 + y1) / 2;
-      y0 = y;
-      y1 = y;
-    }
-
-    // Keep left->right ordering for consistency
-    if (x1 < x0) {
-      [x0, x1] = [x1, x0];
-      [y0, y1] = [y1, y0];
-    }
-
-    // Clamp endpoints into the layer rect
-    x0 = clamp(x0, minX, maxX);
-    x1 = clamp(x1, minX, maxX);
-    y0 = clamp(y0, minY, maxY);
-    y1 = clamp(y1, minY, maxY);
-
-    const pxLen = Math.hypot((x1 - x0) * this.imgW, (y1 - y0) * this.imgH);
-    if (pxLen < 6) {
-      new Notice("Baseline too short.", 1200);
-      this.textLineStart = null;
-      this.textLinePreview = null;
-      this.renderTextDraft();
-      return;
-    }
-
-    box.lines ??= [];
-    box.lines.push({
-      id: generateId("tln"),
-      x0,
-      y0,
-      x1,
-      y1,
-      text: "",
-    });
-
-    // Sort by Y, then X
-    box.lines.sort((u, v) => {
-      const uy = (u.y0 + u.y1) / 2;
-      const vy = (v.y0 + v.y1) / 2;
-      return uy - vy || u.x0 - v.x0;
-    });
-
-    this.textLineStart = null;
-    this.textLinePreview = null;
-
-    void this.saveDataSoon();
-    this.renderTextLayers();
-  }
-
-  private startDrawNewTextBox(layerId: string, mode: "custom" | "auto"): void {
-    if (!this.data) return;
-    if (!this.plugin.settings.enableTextLayers) {
-      new Notice("Text layers are disabled in preferences.", 2500);
-      return;
-    }
-    const layer = this.getTextLayerById(layerId);
-    if (!layer) return;
-    if (layer.locked) {
-      new Notice("Text layer is locked.", 1500);
-      return;
-    }
-
-    this.stopTextEdit(true);
-	this.finishTextBoxMove(false);
-
-    this.measuring = false;
-    this.calibrating = false;
-    this.drawingMode = null;
-
-    this.textMode = "draw-box";
-    this.activeTextLayerId = layerId;
-    this.activeTextBoxId = null;
-    this.textDrawBoxMode = mode;
-    this.textDrawStart = null;
-    this.textDrawPreview = null;
-
-    new Notice(`Draw ${mode} text box: click the first corner, move the mouse, then click the opposite corner. Press esc to cancel.`, 5500);
-  }
-  
-  private handleTextBoxDrawClick(e: MouseEvent): boolean {
-    if (this.textMode !== "draw-box") return false;
-    if (!this.data) return true;
-
-    const layer = this.getTextLayerById(this.activeTextLayerId);
-    if (!layer) {
-      this.textMode = null;
-      this.textDrawStart = null;
-      this.textDrawPreview = null;
-      this.renderTextDraft();
-      return true;
-    }
-
-    if (layer.locked) {
-      new Notice("Text layer is locked.", 1500);
-      return true;
-    }
-
-    const point = this.mouseEventToWorldNorm(e);
-
-    if (!this.textDrawStart) {
-      this.textDrawStart = point;
-      this.textDrawPreview = point;
-      this.renderTextDraft();
-      return true;
-    }
-
-    this.textDrawPreview = point;
-    this.finishDrawNewTextBox();
-    return true;
-  }
-
-  private finishDrawNewTextBox(): void {
-    if (!this.data || !this.textDrawStart || !this.textDrawPreview) return;
-    const layer = this.getTextLayerById(this.activeTextLayerId);
-    if (!layer) return;
-
-    const a = this.textDrawStart;
-    const b = this.textDrawPreview;
-
-   const rect: TextBox["rect"] = {
-      x0: a.x,
-      y0: a.y,
-      x1: b.x,
-      y1: b.y,
-    };
-
-    const pxW = Math.abs(rect.x1 - rect.x0) * this.imgW;
-    const pxH = Math.abs(rect.y1 - rect.y0) * this.imgH;
-    if (pxW < 12 || pxH < 12) {
-      new Notice("Text box too small.", 1500);
-      return;
-    }
-
-    const box: TextBox = {
-      id: generateId("tbox"),
-      name: `Text box ${(layer.boxes?.length ?? 0) + 1}`,
-      mode: this.textDrawBoxMode,
-      rect,
-      lines: [],
-      style: this.normalizeTextLayerStyle(layer.style),
-      autoFlow: true,
-      allowAngledBaselines: false,
-      locked: false,
-    };
-
-    if (box.mode === "auto") {
-      box.auto = this.defaultTextBoxAutoConfig();
-      box.lines = this.buildAutoTextBoxLines(box.rect, box.style!, box.auto);
-    }
-    layer.boxes ??= [];
-    layer.boxes.push(box);
-
-    this.textMode = null;
-    this.textDrawStart = null;
-    this.textDrawPreview = null;
-
-    this.renderTextLayers();
-    void this.saveDataSoon();
-
-    if (box.mode === "custom") {
-      this.textMode = "draw-lines";
-      this.activeTextLayerId = layer.id;
-      this.activeTextBoxId = box.id;
-      this.renderTextLayers();
-      new Notice("Draw baselines: click start + end. Hold ctrl for free angle (if enabled). Esc to exit.", 6000);
-      return;
-    }
-    this.openTextBoxConfigModal(layer, box);
   }
 
   private renderMeasure(): void {
     if (!this.measureSvg) return;
     this.measureSvg.setAttribute("width", String(this.imgW));
-	this.updateTextHitboxInteractivity();
     this.measureSvg.setAttribute("height", String(this.imgH));
 
     const rawPts: Point[] = [...this.measurePts];
@@ -5948,7 +4778,6 @@ export class MapInstance extends MarkdownRenderChild {
 
   private renderCalibrate(): void {
     if (!this.measureSvg) return;
-	this.updateTextHitboxInteractivity();
 
     const toAbs = (p: Point) => ({ x: p.x * this.imgW, y: p.y * this.imgH });
 
@@ -6085,6 +4914,8 @@ export class MapInstance extends MarkdownRenderChild {
     if (!this.measuring) {
       this.measurePreview = null;
     }
+
+    this.textController?.refreshInteractivity();
     this.updateMeasureHud();
     this.renderMeasure();
   }
@@ -6654,7 +5485,7 @@ export class MapInstance extends MarkdownRenderChild {
       return;
     }
 	
-    if (this.textMode === "draw-box") {
+    if (this.textController?.getMode() === "draw-box") {
       return;
     }
 
@@ -6665,7 +5496,14 @@ export class MapInstance extends MarkdownRenderChild {
     captureTarget?.setPointerCapture(e.pointerId);
 
     const tgt = this.asElement(e.target);
-    if (tgt?.closest(".zm-marker")) return;
+    const markerId =
+      tgt?.closest<HTMLElement>(".zm-marker[data-id]")?.dataset.id;
+
+    if (markerId !== this.activeNumberPinId) {
+      this.deactivateNumberPin();
+    }
+
+    if (markerId) return;
 
     if (this.cfg.responsive) return;
 
@@ -6689,6 +5527,10 @@ export class MapInstance extends MarkdownRenderChild {
   private onPointerMove(e: PointerEvent): void {
     if (!this.ready) return;
 	
+    if (this.textController?.handlePointerMove(e)) {
+      return;
+    }
+	
     // Text box move drag
     if (this.gridAlignId) {
       const vpRect = this.viewportEl.getBoundingClientRect();
@@ -6701,20 +5543,6 @@ export class MapInstance extends MarkdownRenderChild {
       return;
     }
 
-    if (this.textMoveDragging) {
-      e.preventDefault();
-      e.stopPropagation();
-
-      const vpRect = this.viewportEl.getBoundingClientRect();
-      const vx = e.clientX - vpRect.left;
-      const vy = e.clientY - vpRect.top;
-      const wx = (vx - this.tx) / this.scale;
-      const wy = (vy - this.ty) / this.scale;
-      const p = { x: clamp(wx / this.imgW, 0, 1), y: clamp(wy / this.imgH, 0, 1) };
-      this.updateTextBoxMove(p);
-      return;
-    }
-	
     if (this.drawEditPointerId !== null && e.pointerId === this.drawEditPointerId) {
       e.preventDefault();
       e.stopPropagation();
@@ -6733,32 +5561,6 @@ export class MapInstance extends MarkdownRenderChild {
         e.preventDefault();
         e.stopPropagation();
       }
-    }
-	
-	// Text layer draw preview (box)
-    if (this.textMode === "draw-box" && this.textDrawStart) {
-      const vpRect = this.viewportEl.getBoundingClientRect();
-      const vx = e.clientX - vpRect.left;
-      const vy = e.clientY - vpRect.top;
-      const wx = (vx - this.tx) / this.scale;
-      const wy = (vy - this.ty) / this.scale;
-
-      this.textDrawPreview = { x: clamp(wx / this.imgW, 0, 1), y: clamp(wy / this.imgH, 0, 1) };
-      this.renderTextDraft();
-      return;
-    }
-
-    // Text baseline preview (line)
-    if (this.textMode === "draw-lines" && this.textLineStart) {
-      const vpRect = this.viewportEl.getBoundingClientRect();
-      const vx = e.clientX - vpRect.left;
-      const vy = e.clientY - vpRect.top;
-      const wx = (vx - this.tx) / this.scale;
-      const wy = (vy - this.ty) / this.scale;
-
-      this.textLinePreview = { x: clamp(wx / this.imgW, 0, 1), y: clamp(wy / this.imgH, 0, 1) };
-      this.renderTextDraft();
-      return;
     }
 	
 	if (this.updateDrawPreview(e)) {
@@ -6867,6 +5669,10 @@ export class MapInstance extends MarkdownRenderChild {
   }
 
   private onPointerUp(e?: PointerEvent): void {
+    if (this.textController?.handlePointerUp(e)) {
+      return;
+    }
+
   if (
       this.drawEditPointerId !== null &&
       (!e || e.pointerId === this.drawEditPointerId)
@@ -6876,11 +5682,6 @@ export class MapInstance extends MarkdownRenderChild {
       void this.saveDataSoon();
       this.renderDrawings();
       this.renderDrawingEditHandles();
-      return;
-    }
-	  
-  if (this.textMoveDragging) {
-      this.finishTextBoxMove(true);
       return;
     }
 	  
@@ -7147,9 +5948,9 @@ this.viewDragDist = 0;
       this.pinchActive ||
       this.calibrating ||
       this.drawingMode ||
-      this.textMode === "draw-box" ||
-      this.textMode === "draw-lines" ||
-      this.textMode === "move"
+      this.textController?.getMode() === "draw-box" ||
+      this.textController?.getMode() === "draw-lines" ||
+      this.textController?.getMode() === "move"
     ) {
       this.resetTouchDoubleTapState();
       return;
@@ -7184,7 +5985,7 @@ this.viewDragDist = 0;
     }
 
     if (this.cfg.displayOnly) return;
-    if (this.textMode === "edit") return;
+    if (this.textController?.isEditing()) return;
 
     const vpRect = this.viewportEl.getBoundingClientRect();
     const vx = clientX - vpRect.left;
@@ -7201,7 +6002,7 @@ this.viewDragDist = 0;
     if (!this.ready) return;
 	if (this.isZoomLocked()) return;
 	
-    if (this.textMode === "draw-box") {
+    if (this.textController?.getMode() === "draw-box") {
       return;
     }
 	
@@ -7232,6 +6033,11 @@ this.viewDragDist = 0;
 
     private onClickViewport(e: MouseEvent): void {
     if (!this.ready) return;
+		
+    const target = this.asElement(e.target);
+    if (!target?.closest(".zm-marker[data-id]")) {
+      this.deactivateNumberPin();
+    }
 	
     if (this.gridAlignId) {
       const vpRect = this.viewportEl.getBoundingClientRect();
@@ -7247,7 +6053,7 @@ this.viewDragDist = 0;
       return;
     }
 	
-    if (this.handleTextBoxDrawClick(e)) {
+    if (this.textController?.handleViewportClick(e)) {
       return;
     }
 
@@ -7467,6 +6273,10 @@ this.viewDragDist = 0;
     swapGlobal: SwapPinPreset[];
     pingBase: PingPreset[];
     pingGlobal: PingPreset[];
+    textBase: TextPinPreset[];
+    textGlobal: TextPinPreset[];
+    numberBase: NumericPinPreset[];
+    numberGlobal: NumericPinPreset[];
   } {
     const { matched, globals } = this.getCollectionsSplitForActive();
 
@@ -7513,6 +6323,26 @@ this.viewDragDist = 0;
     globals.forEach((c) =>
       (c.include?.pingPins ?? []).forEach((pp) => pingGlobal.push(pp)),
     );
+		
+    const textBase: TextPinPreset[] = [];
+    matched.forEach((c) =>
+      (c.include?.textPins ?? []).forEach((tp) => textBase.push(tp)),
+    );
+
+    const textGlobal: TextPinPreset[] = [];
+    globals.forEach((c) =>
+      (c.include?.textPins ?? []).forEach((tp) => textGlobal.push(tp)),
+    );
+		
+    const numberBase: NumericPinPreset[] = [];
+    matched.forEach((c) =>
+      (c.include?.numberPins ?? []).forEach((np) => numberBase.push(np)),
+    );
+
+    const numberGlobal: NumericPinPreset[] = [];
+    globals.forEach((c) =>
+      (c.include?.numberPins ?? []).forEach((np) => numberGlobal.push(np)),
+    );
 
     return {
       pinsBase,
@@ -7524,7 +6354,11 @@ this.viewDragDist = 0;
       swapBase,
       swapGlobal,
       pingBase,
-      pingGlobal,	  
+      pingGlobal,	 
+      textBase,
+      textGlobal,			
+      numberBase,
+      numberGlobal,
     };
   }
   
@@ -7546,6 +6380,176 @@ this.viewDragDist = 0;
       if (found) return found;
     }
     return undefined;
+  }
+	
+  private findTextPinPresetById(id: string): TextPinPreset | undefined {
+    for (const collection of this.plugin.settings.baseCollections ?? []) {
+      const found = (collection.include?.textPins ?? []).find(
+        (preset) => preset.id === id,
+      );
+      if (found) return found;
+    }
+    return undefined;
+  }
+	
+  private findNumberPinPresetById(id: string): NumericPinPreset | undefined {
+    for (const collection of this.plugin.settings.baseCollections ?? []) {
+      const found = (collection.include?.numberPins ?? []).find(
+        (preset) => preset.id === id,
+      );
+      if (found) return found;
+    }
+    return undefined;
+  }
+
+  private getTextPinStateForMarker(
+    marker: Marker,
+  ): { preset: TextPinPreset; state: TextPinState } | null {
+    if (marker.type !== "text" || !marker.textPinKey) return null;
+
+    const preset = this.findTextPinPresetById(marker.textPinKey);
+    if (!preset) return null;
+
+    const states = preset.states ?? [];
+    if (states.length === 0) return null;
+
+    const requestedStateId = (marker.textPinStateId ?? "").trim();
+    const state =
+      states.find((candidate) => candidate.id === requestedStateId) ??
+      states[0];
+
+    return { preset, state };
+  }
+	
+  private getNextTextPinLayoutText(
+    preset: TextPinPreset | undefined,
+    currentStateId?: string,
+  ): string {
+    const states = preset?.states ?? [];
+    if (states.length === 0) return "";
+
+    const currentIndex = states.findIndex(
+      (candidate) => candidate.id === currentStateId,
+    );
+
+    for (let offset = 1; offset <= states.length; offset += 1) {
+      const index =
+        ((currentIndex >= 0 ? currentIndex : -1) + offset) % states.length;
+      const text = states[index]?.text ?? "";
+
+      if (text.trim().length > 0) {
+        return text;
+      }
+    }
+
+    return "";
+  }
+	
+  private getNumberPinPresetForMarker(
+    marker: Marker,
+  ): NumericPinPreset | null {
+    if (marker.type !== "number" || !marker.numberPinKey) {
+      return null;
+    }
+
+    return this.findNumberPinPresetById(marker.numberPinKey) ?? null;
+  }
+
+  private normalizeNumberPinValue(
+    value: number,
+    preset: NumericPinPreset,
+  ): number {
+    const fallback = Number.isFinite(preset.initialValue)
+      ? preset.initialValue
+      : 0;
+
+    let next = Number.isFinite(value) ? value : fallback;
+
+    if (
+      Number.isFinite(preset.minValue) &&
+      next < (preset.minValue as number)
+    ) {
+      next = preset.minValue as number;
+    }
+
+    if (
+      Number.isFinite(preset.maxValue) &&
+      next > (preset.maxValue as number)
+    ) {
+      next = preset.maxValue as number;
+    }
+
+    return next;
+  }
+
+  private formatNumberPinValue(value: number): string {
+    if (!Number.isFinite(value)) return "0";
+
+    return Number.isInteger(value)
+      ? String(value)
+      : String(Math.round(value * 100) / 100);
+  }
+
+  private selectNumberPin(markerId: string): void {
+    if (this.activeNumberPinId === markerId) return;
+    this.activeNumberPinId = markerId;
+    this.renderMarkersOnly();
+  }
+	
+  private deactivateNumberPin(): void {
+    if (!this.activeNumberPinId) return;
+    this.activeNumberPinId = null;
+    this.renderMarkersOnly();
+  }
+
+  private handleNumberPinWheel(event: WheelEvent): boolean {
+    if (!this.data || !this.activeNumberPinId) return false;
+
+    const target = this.asElement(event.target);
+    const markerEl = target?.closest<HTMLElement>(".zm-marker[data-id]");
+    const markerId = markerEl?.dataset.id;
+
+    if (!markerId || markerId !== this.activeNumberPinId) return false;
+
+    const marker = this.data.markers.find((candidate) => candidate.id === markerId);
+    if (!marker || marker.type !== "number") return false;
+
+    const preset = this.getNumberPinPresetForMarker(marker);
+    if (!preset) return false;
+
+    const step =
+      Number.isFinite(preset.step) && (preset.step ?? 0) > 0
+        ? preset.step as number
+        : 1;
+
+    const deltaBase =
+      event.deltaMode === WheelEvent.DOM_DELTA_LINE
+        ? 1
+        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+          ? 8
+          : Math.max(1, Math.round(Math.abs(event.deltaY) / 45));
+
+    const direction = event.deltaY < 0 ? 1 : -1;
+    const speed = event.shiftKey ? 10 : 1;
+    const oldValue = this.normalizeNumberPinValue(
+      marker.numberPinValue ?? preset.initialValue,
+      preset,
+    );
+
+    const nextValue = this.normalizeNumberPinValue(
+      oldValue + direction * deltaBase * speed * step,
+      preset,
+    );
+
+    event.preventDefault();
+    event.stopPropagation();
+
+    if (nextValue === oldValue) return true;
+
+    marker.numberPinValue = nextValue;
+    void this.saveDataSoon();
+    this.renderMarkersOnly();
+    return true;
   }
 
   private getSwapFrameForMarker(m: Marker): SwapPinFrame | null {
@@ -7662,6 +6666,139 @@ this.viewDragDist = 0;
     this.renderMarkersOnly();
     new Notice("Swap pin added.", 900);
   }
+	
+  private addTextPinHere(
+    preset: TextPinPreset,
+    vx: number,
+    vy: number,
+  ): void {
+    if (!this.data) return;
+
+    const states = preset.states ?? [];
+    if (states.length === 0) {
+      new Notice("This text-pin preset has no states.", 2500);
+      return;
+    }
+
+    let layerId = this.getPreferredNewMarkerLayerId();
+
+    if (preset.layerName) {
+      const existing = this.data.layers.find(
+        (layer) => layer.name === preset.layerName,
+      );
+
+      if (existing) {
+        layerId = existing.id;
+      } else {
+        layerId = generateId("layer");
+        this.data.layers.push({
+          id: layerId,
+          name: preset.layerName,
+          visible: true,
+          locked: false,
+        });
+      }
+    }
+
+    const marker: Marker = {
+      id: generateId("text"),
+      type: "text",
+      layer: layerId,
+      x: 0,
+      y: 0,
+      textPinKey: preset.id,
+      textPinStateId: states[0].id,
+    };
+
+    if (preset.defaultScaleLikeSticker) {
+      marker.scaleLikeSticker = true;
+    }
+
+    if (preset.defaultHud) {
+      marker.anchorSpace = "viewport";
+      marker.hudX = vx;
+      marker.hudY = vy;
+      this.classifyHudMetaFromCurrentPosition(
+        marker,
+        this.viewportEl.getBoundingClientRect(),
+      );
+    } else {
+      const wx = (vx - this.tx) / this.scale;
+      const wy = (vy - this.ty) / this.scale;
+      marker.x = clamp(wx / this.imgW, 0, 1);
+      marker.y = clamp(wy / this.imgH, 0, 1);
+    }
+
+    this.data.markers.push(marker);
+    void this.saveDataSoon();
+    this.renderMarkersOnly();
+    new Notice("Text pin added.", 900);
+  }
+	
+  private addNumberPinHere(
+    preset: NumericPinPreset,
+    vx: number,
+    vy: number,
+  ): void {
+    if (!this.data) return;
+
+    let layerId = this.getPreferredNewMarkerLayerId();
+
+    if (preset.layerName) {
+      const existing = this.data.layers.find(
+        (layer) => layer.name === preset.layerName,
+      );
+
+      if (existing) {
+        layerId = existing.id;
+      } else {
+        layerId = generateId("layer");
+        this.data.layers.push({
+          id: layerId,
+          name: preset.layerName,
+          visible: true,
+          locked: false,
+        });
+      }
+    }
+
+    const marker: Marker = {
+      id: generateId("number"),
+      type: "number",
+      layer: layerId,
+      x: 0,
+      y: 0,
+      numberPinKey: preset.id,
+      numberPinValue: this.normalizeNumberPinValue(
+        preset.initialValue,
+        preset,
+      ),
+    };
+
+    if (preset.defaultScaleLikeSticker) {
+      marker.scaleLikeSticker = true;
+    }
+
+    if (preset.defaultHud) {
+      marker.anchorSpace = "viewport";
+      marker.hudX = vx;
+      marker.hudY = vy;
+      this.classifyHudMetaFromCurrentPosition(
+        marker,
+        this.viewportEl.getBoundingClientRect(),
+      );
+    } else {
+      const wx = (vx - this.tx) / this.scale;
+      const wy = (vy - this.ty) / this.scale;
+      marker.x = clamp(wx / this.imgW, 0, 1);
+      marker.y = clamp(wy / this.imgH, 0, 1);
+    }
+
+    this.data.markers.push(marker);
+    void this.saveDataSoon();
+    this.renderMarkersOnly();
+    new Notice("Number pin added.", 900);
+  }
   
   private async rollDiceMarker(m: Marker): Promise<void> {
     if (!this.data) return;
@@ -7753,113 +6890,6 @@ this.viewDragDist = 0;
         new Notice("Dice pin added.", 900);
       },
     ).open();
-  }
-  
-  private getPreferredTextLayer(): TextLayer | null {
-    if (!this.data) return null;
-    const activeBase = this.getActiveBasePath();
-
-    const current = this.getTextLayerById(this.activeTextLayerId);
-    if (current && this.isTextLayerVisible(current) && (!current.boundBase || current.boundBase === activeBase)) {
-      return current;
-    }
-
-    return (
-      (this.data.textLayers ?? []).find((l) => this.isTextLayerVisible(l) && (!l.boundBase || l.boundBase === activeBase)) ??
-      null
-    );
-  }
-
-  private drawingToTextBoxRect(d: Drawing): TextBox["rect"] | null {
-    if (d.kind === "rect" && d.rect) {
-      return { ...d.rect };
-    }
-    if (d.kind === "polyline" && d.polyline && d.polyline.length >= 2) {
-      let minX = Infinity;
-      let minY = Infinity;
-      let maxX = -Infinity;
-      let maxY = -Infinity;
-      for (const p of d.polyline) {
-        minX = Math.min(minX, p.x);
-        minY = Math.min(minY, p.y);
-        maxX = Math.max(maxX, p.x);
-        maxY = Math.max(maxY, p.y);
-      }
-      const padX = 8 / this.imgW;
-      const padY = 8 / this.imgH;
-      return {
-        x0: clamp(minX - padX, 0, 1),
-        y0: clamp(minY - padY, 0, 1),
-        x1: clamp(maxX + padX, 0, 1),
-        y1: clamp(maxY + padY, 0, 1),
-      };
-    }
-    return null;
-  }
-
-  private polylineToBaselines(points: { x: number; y: number }[]): TextBaseline[] {
-    const out: TextBaseline[] = [];
-    for (let i = 1; i < points.length; i += 1) {
-      const a = points[i - 1];
-      const b = points[i];
-
-      const dxPx = (b.x - a.x) * this.imgW;
-      const dyPx = (b.y - a.y) * this.imgH;
-      const angleDeg = (Math.atan2(dyPx, dxPx) * 180) / Math.PI;
-
-      const start = angleDeg > 90 || angleDeg < -90 ? b : a;
-      const end = angleDeg > 90 || angleDeg < -90 ? a : b;
-
-      out.push({
-        id: generateId("tln"),
-        x0: start.x,
-        y0: start.y,
-        x1: end.x,
-        y1: end.y,
-        text: "",
-      });
-    }
-    return out;
-  }
-
-  private applyDrawingAsTextBox(d: Drawing, mode: "custom" | "auto"): void {
-    if (!this.data) return;
-    const layer = this.getPreferredTextLayer();
-    if (!layer) {
-      new Notice("Create a visible text layer first.", 2500);
-      return;
-    }
-    const rect = this.drawingToTextBoxRect(d);
-    if (!rect) {
-      new Notice("This drawing cannot be converted to a text box.", 2500);
-      return;
-    }
-
-    const box: TextBox = {
-      id: generateId("tbox"),
-      name: `${d.kind} text box`,
-      mode,
-      rect,
-      lines: [],
-      style: this.normalizeTextLayerStyle(layer.style),
-      autoFlow: true,
-      allowAngledBaselines: false,
-      locked: false,
-      sourceDrawingId: d.id,
-      sourceDrawingKind: d.kind,
-    };
-
-    if (d.kind === "polyline" && d.polyline) {
-      box.lines = this.polylineToBaselines(d.polyline);
-    } else if (mode === "auto") {
-      box.auto = this.defaultTextBoxAutoConfig();
-      box.lines = this.buildAutoTextBoxLines(rect, box.style!, box.auto);
-    }
-
-    layer.boxes ??= [];
-    layer.boxes.push(box);
-    void this.saveDataSoon();
-    this.renderTextLayers();
   }
   
   private buildMeasureMenuItems(): ZMMenuItem[] {
@@ -8169,6 +7199,7 @@ this.viewDragDist = 0;
             this.renderCalibrate();
             new Notice("Calibration: click two points.", 1500);
           }
+		  this.textController?.refreshInteractivity();
           this.closeMenu();
         },
       },
@@ -8365,6 +7396,10 @@ private onContextMenuViewport(e: MouseEvent): void {
       swapGlobal,
       pingBase,
       pingGlobal,
+      textBase,
+      textGlobal,
+      numberBase,
+      numberGlobal,
     } = this.computeCollectionSets();
 
     const pinItemFromKey = (key: string): ZMMenuItem | null => {
@@ -8416,7 +7451,15 @@ private onContextMenuViewport(e: MouseEvent): void {
 
     const stickersBaseMenu = stickerItems(stickersBase);
     const stickersGlobalMenu = stickerItems(stickersGlobal);
-	const allSwapPresets: SwapPinPreset[] = [...swapBase, ...swapGlobal];
+	  const allSwapPresets: SwapPinPreset[] = [...swapBase, ...swapGlobal];
+    const allTextPinPresets: TextPinPreset[] = [
+      ...textBase,
+      ...textGlobal,
+    ].filter(Boolean);
+    const allNumberPinPresets: NumericPinPreset[] = [
+      ...numberBase,
+      ...numberGlobal,
+    ].filter(Boolean);
 
     const addHereChildren: ZMMenuItem[] = [
       {
@@ -8584,6 +7627,50 @@ private onContextMenuViewport(e: MouseEvent): void {
           label: sp.name || "(swap pin)",
           action: () => {
             this.addSwapPinHere(sp, vx, vy);
+            this.closeMenu();
+          },
+        })),
+      });
+    }
+		
+    if (allNumberPinPresets.length === 1) {
+      const preset = allNumberPinPresets[0];
+      addHereChildren.push({
+        label: "Add number pin here",
+        action: () => {
+          this.addNumberPinHere(preset, vx, vy);
+          this.closeMenu();
+        },
+      });
+    } else if (allNumberPinPresets.length > 1) {
+      addHereChildren.push({
+        label: "Add number pin here",
+        children: allNumberPinPresets.map((preset) => ({
+          label: preset.name || "(number pin)",
+          action: () => {
+            this.addNumberPinHere(preset, vx, vy);
+            this.closeMenu();
+          },
+        })),
+      });
+    }
+
+    if (allTextPinPresets.length === 1) {
+      const preset = allTextPinPresets[0];
+      addHereChildren.push({
+        label: "Add text pin here",
+        action: () => {
+          this.addTextPinHere(preset, vx, vy);
+          this.closeMenu();
+        },
+      });
+    } else if (allTextPinPresets.length > 1) {
+      addHereChildren.push({
+        label: "Add text pin here",
+        children: allTextPinPresets.map((preset) => ({
+          label: preset.name || "(text pin)",
+          action: () => {
+            this.addTextPinHere(preset, vx, vy);
             this.closeMenu();
           },
         })),
@@ -8943,36 +8030,18 @@ private onContextMenuViewport(e: MouseEvent): void {
 	
 // --- Text layers (top-level menu) ---
 if (this.plugin.settings.enableTextLayers && this.data) {
+  const data = this.data;
   this.ensureTextData();
+  const textController = this.textController;
+  if (!textController) return;
 
   const stopTextInteractionForLayer = (layerId: string): void => {
-    if (this.textMode === "edit" && this.activeTextLayerId === layerId) {
-      this.stopTextEdit(false);
-    }
-
-    if (this.textMode === "move" && this.activeTextLayerId === layerId) {
-      this.finishTextBoxMove(false);
-      this.textMode = null;
-      this.activeTextLayerId = null;
-      this.activeTextBoxId = null;
-    }
-
-    if (
-      (this.textMode === "draw-lines" || this.textMode === "draw-box") &&
-      this.activeTextLayerId === layerId
-    ) {
-      this.textMode = null;
-      this.activeTextLayerId = null;
-      this.activeTextBoxId = null;
-      this.textLineStart = null;
-      this.textLinePreview = null;
-      this.renderTextDraft();
-    }
+    textController.cancelInteractionsForLayer(layerId, false);
   };
 
-  const textLayerItems: ZMMenuItem[] = (this.data.textLayers ?? []).map((tl) => {
+  const textLayerItems: ZMMenuItem[] = (data.textLayers ?? []).map((tl) => {
     const boxChildren: ZMMenuItem[] = (tl.boxes ?? []).map((box) => {
-      const boxLocked = this.isTextBoxLocked(box, tl);
+      const boxLocked = isTextBoxLocked(box, tl);
       return {
         label: box.name || "(text box)",
         children: [
@@ -8985,36 +8054,21 @@ if (this.plugin.settings.enableTextLayers && this.data) {
           },
           {
             label: "Move",
-            checked:
-              this.textMode === "move" &&
-              this.activeTextLayerId === tl.id &&
-              this.activeTextBoxId === box.id,
+            checked: textController.isMoveModeFor(tl.id, box.id),
             action: (rowEl) => {
               if (boxLocked) {
                 new Notice("Text box is locked.", 1500);
                 return;
               }
 
-              const isOn =
-                this.textMode === "move" &&
-                this.activeTextLayerId === tl.id &&
-                this.activeTextBoxId === box.id;
+              const isOn = textController.isMoveModeFor(tl.id, box.id);
 
               if (isOn) {
-                this.finishTextBoxMove(true);
-                this.textMode = null;
-                this.activeTextLayerId = null;
-                this.activeTextBoxId = null;
+                textController.stopMoveMode(true);
               } else {
-                this.stopTextEdit(true);
-                this.finishTextBoxMove(false);
-                this.textMode = "move";
-                this.activeTextLayerId = tl.id;
-                this.activeTextBoxId = box.id;
-                new Notice("Move mode: drag the text box to move it. Toggle move again to stop.", 4000);
+                textController.startMoveMode(tl.id, box.id);
               }
 
-              this.renderTextDraft();
               this.renderTextLayers();
               const chk = rowEl.querySelector<HTMLElement>(".zm-menu__check");
               if (chk) chk.textContent = isOn ? "" : "✓";
@@ -9032,26 +8086,7 @@ if (this.plugin.settings.enableTextLayers && this.data) {
                 },
                 `Delete text box: ${box.name || "Text box"}`,
               );
-              tl.boxes = (tl.boxes ?? []).filter((b) => b.id !== box.id);
-              if (
-                this.textMode === "edit" &&
-                this.activeTextLayerId === tl.id &&
-                this.activeTextBoxId === box.id
-              ) {
-                this.stopTextEdit(false);
-              }
-              if (
-                this.textMode === "move" &&
-                this.activeTextLayerId === tl.id &&
-                this.activeTextBoxId === box.id
-              ) {
-                this.finishTextBoxMove(false);
-                this.textMode = null;
-                this.activeTextLayerId = null;
-                this.activeTextBoxId = null;
-              }
-              void this.saveDataSoon();
-              this.renderTextLayers();
+              textController.deleteTextBox(tl.id, box.id);
               this.closeMenu();
             },
           },
@@ -9067,9 +8102,9 @@ if (this.plugin.settings.enableTextLayers && this.data) {
           children: [
             {
               label: "Visible",
-              checked: this.isTextLayerVisible(tl),
+              checked: isTextLayerVisible(tl),
               action: (rowEl) => {
-                tl.visible = !this.isTextLayerVisible(tl);
+                tl.visible = !isTextLayerVisible(tl);
                 if (!tl.visible) stopTextInteractionForLayer(tl.id);
                 void this.saveDataSoon();
                 this.renderTextLayers();
@@ -9176,15 +8211,7 @@ if (this.plugin.settings.enableTextLayers && this.data) {
                   },
                   `Delete text layer: ${tl.name || tl.id}`,
                 );
-                if (this.textMode === "edit" && this.activeTextLayerId === tl.id) {
-                  this.stopTextEdit(false);
-                }
-                if (this.textMode === "move" && this.activeTextLayerId === tl.id) {
-                  this.finishTextBoxMove(false);
-                  this.textMode = null;
-                  this.activeTextLayerId = null;
-                  this.activeTextBoxId = null;
-                }
+                textController.cancelInteractionsForLayer(tl.id, false);
                 this.data.textLayers = (this.data.textLayers ?? []).filter((x) => x.id !== tl.id);
                 void this.saveDataSoon();
                 this.renderTextLayers();
@@ -10363,7 +9390,7 @@ if (this.plugin.settings.enableTextLayers && this.data) {
       void this.saveDataSoon();
       this.renderMarkersOnly();
       new Notice("Sticker added.", 900);
-	  this.schedulePingUpdate();
+	    this.schedulePingUpdate();
     }
   }
 
@@ -10371,6 +9398,8 @@ if (this.plugin.settings.enableTextLayers && this.data) {
     if (!this.data) return;
     const index = this.data.markers.findIndex((mm) => mm.id === m.id);
     if (index < 0) return;
+		
+		if (this.activeNumberPinId === m.id) this.activeNumberPinId = null;
 
     this.pushDeleteUndo(
       {
@@ -10385,7 +9414,7 @@ if (this.plugin.settings.enableTextLayers && this.data) {
     void this.saveDataSoon();
     this.renderMarkersOnly();
     new Notice("Marker deleted.", 900);
-	this.schedulePingUpdate();
+	  this.schedulePingUpdate();
   }
   
   // ===== Ping pins =====
@@ -11352,7 +10381,7 @@ if (this.plugin.settings.enableTextLayers && this.data) {
     // Collect all icon keys used by non-sticker markers on this map
     const usedKeys = new Set<string>();
     for (const m of this.data.markers) {
-      if (m.type === "sticker") continue;
+      if (m.type === "sticker" || m.type === "text") continue;
       if (m.type === "swap" && m.swapKey) {
         const preset = this.findSwapPresetById(m.swapKey);
         if (preset?.frames?.length) {
@@ -12165,7 +11194,11 @@ if (this.plugin.settings.enableTextLayers && this.data) {
     if (!svg) return;
 
     const vault = this.app.vault;
-    const folder = "ZoomMap/draw-overlays";
+    const folder = normalizePath(
+      (this.plugin.settings.drawingOverlaysFolder ?? "ZoomMap/draw-overlays")
+        .trim() || "ZoomMap/draw-overlays",
+    );
+
     if (!vault.getAbstractFileByPath(folder)) {
       await vault.createFolder(folder);
     }
@@ -12177,7 +11210,7 @@ if (this.plugin.settings.enableTextLayers && this.data) {
         .replace(/[^\w.-]/g, "_");
 
     const fileName = `${mapId}-${d.id}.svg`;
-    const fullPath = `${folder}/${fileName}`;
+    const fullPath = normalizePath(`${folder}/${fileName}`);
 
     const existing = vault.getAbstractFileByPath(fullPath);
     if (existing instanceof TFile) {
@@ -12796,21 +11829,6 @@ if (this.plugin.settings.enableTextLayers && this.data) {
       this.drawHitboxesEl.style.height = `${this.imgH}px`;
     }
 	
-	if (this.textSvgWrap) {
-      this.textSvgWrap.style.width = `${this.imgW}px`;
-      this.textSvgWrap.style.height = `${this.imgH}px`;
-    }
-
-    if (this.textHitEl) {
-      this.textHitEl.style.width = `${this.imgW}px`;
-      this.textHitEl.style.height = `${this.imgH}px`;
-    }
-
-    if (this.textEditEl) {
-      this.textEditEl.style.width = `${this.imgW}px`;
-      this.textEditEl.style.height = `${this.imgH}px`;
-    }
-
 	this.renderGrids();
     this.markersEl.empty();
     this.renderMarkersOnly();
@@ -12838,13 +11856,14 @@ if (this.plugin.settings.enableTextLayers && this.data) {
     const isPlayerView = this.isSecondScreenPlayerView();
     const isControllerView = this.isSecondScreenControllerView();
     const revealedMarkerIds = this.getRevealedMarkerIdSet();
+		const revealedLayerIds = this.getPlayerRevealedLayerIdSet();
 
     const rank = (m: Marker) => (m.type === "sticker" ? 0 : 1);
     const toRender = this.data.markers
       .filter((m) => visibleLayers.has(m.layer))
       .filter((m) => {
         if (!isPlayerView) return true;
-        return revealedMarkerIds.has(m.id);
+        return revealedLayerIds.has(m.layer) || revealedMarkerIds.has(m.id);
       })
       .sort((a, b) => rank(a) - rank(b));
 	  
@@ -12902,23 +11921,129 @@ if (this.plugin.settings.enableTextLayers && this.data) {
       }
 
       if (this.isLayerLocked(m.layer)) host.classList.add("zm-marker--locked");
-      if (isControllerView && !revealedMarkerIds.has(m.id)) {
+      if (
+        isControllerView &&
+        !revealedLayerIds.has(m.layer) &&
+        !revealedMarkerIds.has(m.id)
+      ) {
         host.classList.add("zm-marker--player-hidden");
       }
 
-      let icon: HTMLImageElement;
+      if (m.type === "text" || m.type === "number") {
+        const resolved = this.getTextPinStateForMarker(m);
+        const textPreset = resolved?.preset;
+        const state = resolved?.state;
+        const numberPreset = this.getNumberPinPresetForMarker(m);
+        const preset = textPreset ?? numberPreset;
+        const style = preset?.style ?? {};
+        const scaleLike = isScaleLikeSticker(m);
 
-      if (m.type === "sticker") {
+        const parent =
+          !isHud && !scaleLike
+            ? host.createDiv({ cls: "zm-marker-inv" })
+            : host;
+
+        if (parent !== host) {
+          const invScale = this.cfg.responsive ? 1 : 1 / s;
+          parent.style.transform = `scale(${invScale})`;
+        }
+
+        const textPin = parent.createDiv({
+          cls: m.type === "number"
+            ? "zm-text-pin zm-number-pin"
+            : "zm-text-pin",
+        });
+
+        if (m.type === "number" && this.activeNumberPinId === m.id) {
+          textPin.addClass("zm-number-pin--active");
+        }
+
+        const stateText = m.type === "number"
+          ? numberPreset
+            ? this.formatNumberPinValue(
+                this.normalizeNumberPinValue(
+                  m.numberPinValue ?? numberPreset.initialValue,
+                  numberPreset,
+                ),
+              )
+            : "(Missing number-pin preset)"
+          : state?.text ??
+            (textPreset ? "" : "(Missing text-pin preset)");
+
+        textPin.createSpan({
+          cls: "zm-text-pin__text",
+          text: stateText,
+        });
+
+        if (m.type === "text" && textPreset && stateText.trim().length === 0) {
+          const layoutText = this.getNextTextPinLayoutText(
+            textPreset,
+            state?.id,
+          );
+
+          if (layoutText) {
+            const sizer = textPin.createSpan({
+              cls: "zm-text-pin__sizer",
+              text: layoutText,
+            });
+            sizer.setAttr("aria-hidden", "true");
+          }
+        }
+
+        textPin.style.fontFamily =
+          (style.fontFamily ?? "").trim() || "var(--font-text)";
+        textPin.style.fontSize = `${
+          Number.isFinite(style.fontSize) && (style.fontSize ?? 0) > 1
+            ? style.fontSize
+            : 14
+        }px`;
+        textPin.style.color =
+          (style.color ?? "").trim() || "var(--text-normal)";
+        textPin.style.fontWeight =
+          (style.fontWeight ?? "").trim() || "400";
+        textPin.style.fontStyle = style.italic ? "italic" : "normal";
+        textPin.style.backgroundColor =
+          (style.backgroundColor ?? "").trim() || "transparent";
+        textPin.style.borderColor =
+          (style.borderColor ?? "").trim() || "transparent";
+        textPin.style.textAlign =
+          style.textAlign === "center" || style.textAlign === "right"
+            ? style.textAlign
+            : "left";
+
+        const anchorX =
+          style.anchorX === "center" || style.anchorX === "right"
+            ? style.anchorX
+            : "left";
+
+        textPin.style.transform =
+          anchorX === "center"
+            ? "translate(-50%, -50%)"
+            : anchorX === "right"
+              ? "translate(-100%, -50%)"
+              : "translate(0, -50%)";
+
+        const paddingX =
+          Number.isFinite(style.paddingX) && (style.paddingX ?? 0) >= 0
+            ? style.paddingX
+            : 4;
+        const paddingY =
+          Number.isFinite(style.paddingY) && (style.paddingY ?? 0) >= 0
+            ? style.paddingY
+            : 2;
+        textPin.style.padding = `${paddingY}px ${paddingX}px`;
+      } else if (m.type === "sticker") {
         const size = Math.max(1, Math.round(m.stickerSize ?? 64));
         const anch = host.createDiv({ cls: "zm-marker-anchor" });
         anch.style.transform = `translate(${-size / 2}px, ${-size / 2}px)`;
-        icon = anch.createEl("img", { cls: "zm-marker-icon" });
+        const icon = anch.createEl("img", { cls: "zm-marker-icon" });
         icon.src = this.resolveResourceUrl(m.stickerPath ?? "");
         icon.style.width = `${size}px`;
         icon.draggable = false;
         anch.appendChild(icon);
       } else {
-        const scaleLike = isScaleLikeSticker(m);
+        let icon: HTMLImageElement;
+				const scaleLike = isScaleLikeSticker(m);
 
         let effectiveKey = m.iconKey;
         if (m.type === "swap") {
@@ -12988,6 +12113,7 @@ if (this.plugin.settings.enableTextLayers && this.data) {
 	  const markerLabel = this.getAlwaysVisibleMarkerLabel(m);
       if (
         m.type !== "sticker" &&
+				m.type !== "text" &&
         !!m.tooltipLabelAlways &&
         markerLabel.length > 0
       ) {
@@ -13060,7 +12186,13 @@ if (this.plugin.settings.enableTextLayers && this.data) {
         ev.stopPropagation();
         if (this.suppressClickMarkerId === m.id || this.dragMoved) return;
         if (m.type === "sticker") return;
-		if (m.type === "switch") return;
+				if (m.type === "switch") return;
+
+        if (m.type === "number") {
+          this.selectNumberPin(m.id);
+          return;
+        }
+
         if (m.type === "dice") {
           void this.rollDiceMarker(m);
           return;
@@ -13105,6 +12237,11 @@ if (this.plugin.settings.enableTextLayers && this.data) {
         }
 
         e.stopPropagation();
+
+        if (m.type !== "number") {
+          this.deactivateNumberPin();
+        }
+
         if (e.button !== 0) return;
         if (this.isLayerLocked(m.layer)) return;
         this.hideTooltipSoon(0);
@@ -13357,6 +12494,184 @@ if (this.plugin.settings.enableTextLayers && this.data) {
 		  this.openMenuAt(ev.clientX, ev.clientY, items);
           return;
         }
+				
+        if (m.type === "text") {
+          const mapData = this.data;
+          if (!mapData) return;
+
+          const preset = m.textPinKey
+            ? this.findTextPinPresetById(m.textPinKey)
+            : undefined;
+
+          if (!preset) {
+            new Notice("Text-pin preset not found.", 2500);
+            return;
+          }
+
+          const selectedStateId =
+            this.getTextPinStateForMarker(m)?.state.id ?? "";
+
+          const stateItems: ZMMenuItem[] = (preset.states ?? []).length
+            ? (preset.states ?? []).map((state) => ({
+                label: state.name || "(unnamed state)",
+                checked: state.id === selectedStateId,
+                action: (rowEl) => {
+                  m.textPinStateId = state.id;
+                  void this.saveDataSoon();
+                  this.renderMarkersOnly();
+
+                  rowEl.parentElement
+                    ?.querySelectorAll<HTMLElement>(".zm-menu__check")
+                    .forEach((check) => {
+                      check.textContent = "";
+                    });
+
+                  const check =
+                    rowEl.querySelector<HTMLElement>(".zm-menu__check");
+                  if (check) check.textContent = "✓";
+                },
+              }))
+            : [
+                {
+                  label: "(No states configured)",
+                  action: () => {
+                    new Notice(
+                      "Add states in the text-pin preset editor.",
+                      2500,
+                    );
+                  },
+                },
+              ];
+							
+          const markerLayers = mapData.layers;
+          const markerLayerItems: ZMMenuItem[] = markerLayers.map(
+            (layer) => ({
+              label: layer.name || "(unnamed layer)",
+              checked: m.layer === layer.id,
+              action: (rowEl) => {
+                if (this.isLayerLocked(layer.id)) {
+                  new Notice("This marker layer is locked.", 1500);
+                  return;
+                }
+
+                m.layer = layer.id;
+                void this.saveDataSoon();
+                this.renderMarkersOnly();
+
+                rowEl.parentElement
+                  ?.querySelectorAll<HTMLElement>(".zm-menu__check")
+                  .forEach((check) => {
+                    check.textContent = "";
+                  });
+
+                const check =
+                  rowEl.querySelector<HTMLElement>(".zm-menu__check");
+                if (check) check.textContent = "✓";
+              },
+            }),
+          );
+
+          const items: ZMMenuItem[] = this.applyPlayerRevealItems(
+            [
+              ...this.buildCopyMarkerMenuItems(m),
+              {
+                label: "Select state",
+                children: stateItems,
+              },
+              {
+                label: "Move to marker layer",
+                children: markerLayerItems,
+              },
+              {
+                label: "Edit text-pin preset…",
+                action: () => {
+                  this.closeMenu();
+
+                  new TextPinPresetEditorModal(
+                    this.app,
+                    preset,
+                    (updated) => {
+                      preset.name = updated.name;
+                      preset.states = updated.states;
+                      preset.style = updated.style;
+                      preset.layerName = updated.layerName;
+                      preset.defaultHud = updated.defaultHud;
+                      preset.defaultScaleLikeSticker =
+                        updated.defaultScaleLikeSticker;
+
+                      void this.plugin.saveSettings();
+                      this.renderMarkersOnly();
+                    },
+                  ).open();
+                },
+              },
+              {
+                label: "Delete text pin",
+                action: () => {
+                  this.closeMenu();
+                  this.deleteMarker(m);
+                },
+              },
+            ],
+            m,
+          );
+
+          this.openMenuAt(ev.clientX, ev.clientY, items);
+          return;
+        }
+				
+        if (m.type === "number") {
+          const preset = this.getNumberPinPresetForMarker(m);
+          if (!preset) {
+            new Notice("Number-pin preset not found.", 2500);
+            return;
+          }
+
+          const items: ZMMenuItem[] = this.applyPlayerRevealItems([
+            {
+              label: "Activate number pin",
+              checked: this.activeNumberPinId === m.id,
+              action: () => {
+                this.selectNumberPin(m.id);
+                this.closeMenu();
+              },
+            },
+            {
+              label: "Edit number-pin preset…",
+              action: () => {
+                this.closeMenu();
+                new NumberPinPresetEditorModal(
+                  this.app,
+                  preset,
+                  (updated) => {
+                    preset.name = updated.name;
+                    preset.initialValue = updated.initialValue;
+                    preset.minValue = updated.minValue;
+                    preset.maxValue = updated.maxValue;
+                    preset.step = updated.step;
+                    preset.style = updated.style;
+                    preset.layerName = updated.layerName;
+                    preset.defaultHud = updated.defaultHud;
+                    preset.defaultScaleLikeSticker =
+                      updated.defaultScaleLikeSticker;
+                    void this.plugin.saveSettings();
+                    this.renderMarkersOnly();
+                  },
+                ).open();
+              },
+            },
+            {
+              label: "Delete number pin",
+              action: () => {
+                this.closeMenu();
+                this.deleteMarker(m);
+              },
+            },
+          ], m);
+
+          this.openMenuAt(ev.clientX, ev.clientY, items);
+          return;
+        }
 		
         if (m.type === "ping") {
           const items: ZMMenuItem[] = this.applyPlayerRevealItems([
@@ -13578,7 +12893,7 @@ if (this.plugin.settings.enableTextLayers && this.data) {
 
   private onMarkerEnter(ev: MouseEvent, m: Marker, hostEl: HTMLElement): void {
     if (m.type === "sticker") return;
-	if (this.measuring || this.calibrating) return;
+	  if (this.measuring || this.calibrating) return;
 
     let link: string | undefined;
     let hoverOverride = false;

@@ -9,6 +9,10 @@ import type {
   SwapPinPreset,
   SwapPinFrame,
   PingPreset,
+  TextPinPreset,
+  TextPinState,
+  TextPinStyle,
+	NumericPinPreset,
 } from "./map";
 
 function deepClone<T>(x: T): T {
@@ -53,19 +57,23 @@ export class CollectionEditorModal extends Modal {
       favorites: [],
       stickers: [],
       swapPins: [],
-	  pingPins: [],
+      pingPins: [],
+      textPins: [],
+			numberPins: [],
     };
     this.working.include.pinKeys = this.working.include.pinKeys ?? [];
     this.working.include.favorites = this.working.include.favorites ?? [];
     this.working.include.stickers = this.working.include.stickers ?? [];
     this.working.include.swapPins = this.working.include.swapPins ?? [];
-	this.working.include.pingPins = this.working.include.pingPins ?? [];
+    this.working.include.pingPins = this.working.include.pingPins ?? [];
+    this.working.include.textPins = this.working.include.textPins ?? [];
+		this.working.include.numberPins = this.working.include.numberPins ?? [];
     this.onDone = onDone;
   }
 
   onOpen(): void {
     const { contentEl } = this;
-	this.modalEl.addClass("zoommap-modal--wide");
+	  this.modalEl.addClass("zoommap-modal--wide");
     contentEl.empty();
 
     contentEl.createEl("h2", { text: "Edit collection" });
@@ -385,6 +393,134 @@ export class CollectionEditorModal extends Modal {
       };
     };
     renderSwaps();
+		
+    // Text pins
+    contentEl.createEl("h3", { text: "Text pins" });
+
+    const textPinsWrap = contentEl.createDiv();
+    const renderTextPins = () => {
+      textPinsWrap.empty();
+      const presets = (this.working.include.textPins ??= []);
+
+      if (presets.length === 0) {
+        textPinsWrap
+          .createDiv({ text: "No text pins in this collection." })
+          .addClass("zoommap-muted");
+      }
+
+      for (let index = 0; index < presets.length; index += 1) {
+        const preset = presets[index];
+        const row = textPinsWrap.createDiv({
+          cls: "zoommap-collection-text-pin-row",
+        });
+
+        const name = row.createEl("input", { type: "text" });
+        name.value = preset.name ?? "";
+        name.oninput = () => {
+          preset.name = name.value.trim();
+        };
+
+        row.createSpan({
+          text: `${preset.states?.length ?? 0} states`,
+          cls: "zoommap-muted",
+        });
+
+        const edit = row.createEl("button", { text: "Edit…" });
+        edit.onclick = () => {
+          this.openTextPinEditor(preset, renderTextPins);
+        };
+
+        const del = row.createEl("button", { text: "Delete" });
+        del.onclick = () => {
+          presets.splice(index, 1);
+          renderTextPins();
+        };
+      }
+
+      const add = textPinsWrap.createEl("button", {
+        text: "Add text pin",
+      });
+      add.onclick = () => {
+        const preset: TextPinPreset = {
+          id: `text-${Math.random().toString(36).slice(2, 8)}`,
+          name: `Text pin ${presets.length + 1}`,
+          states: [
+            {
+              id: `state-${Math.random().toString(36).slice(2, 8)}`,
+              name: "State 1",
+              text: "",
+            },
+          ],
+          style: defaultTextPinStyle(),
+        };
+
+        presets.push(preset);
+        this.openTextPinEditor(preset, renderTextPins);
+      };
+    };
+    renderTextPins();
+		
+    // Number pins
+    contentEl.createEl("h3", { text: "Number pins" });
+
+    const numberPinsWrap = contentEl.createDiv();
+    const renderNumberPins = () => {
+      numberPinsWrap.empty();
+      const presets = (this.working.include.numberPins ??= []);
+
+      if (presets.length === 0) {
+        numberPinsWrap
+          .createDiv({ text: "No number pins in this collection." })
+          .addClass("zoommap-muted");
+      }
+
+      presets.forEach((preset, index) => {
+        const row = numberPinsWrap.createDiv({
+          cls: "zoommap-collection-text-pin-row",
+        });
+
+        const name = row.createEl("input", { type: "text" });
+        name.value = preset.name ?? "";
+        name.oninput = () => {
+          preset.name = name.value.trim();
+        };
+
+        row.createSpan({
+          text: `${preset.initialValue ?? 0} start`,
+          cls: "zoommap-muted",
+        });
+
+        const edit = row.createEl("button", { text: "Edit…" });
+        edit.onclick = () => {
+          this.openNumberPinEditor(preset, renderNumberPins);
+        };
+
+        const del = row.createEl("button", { text: "Delete" });
+        del.onclick = () => {
+          presets.splice(index, 1);
+          renderNumberPins();
+        };
+      });
+
+      const add = numberPinsWrap.createEl("button", {
+        text: "Add number pin",
+      });
+      add.onclick = () => {
+        const preset: NumericPinPreset = {
+          id: `number-${Math.random().toString(36).slice(2, 8)}`,
+          name: `Number pin ${presets.length + 1}`,
+          initialValue: 0,
+          minValue: 0,
+          maxValue: 100,
+          step: 1,
+          style: defaultTextPinStyle(),
+        };
+
+        presets.push(preset);
+        this.openNumberPinEditor(preset, renderNumberPins);
+      };
+    };
+    renderNumberPins();
 	
     // Party pins (internal type is "ping")
     contentEl.createEl("h3", { text: "Party pins" });
@@ -493,6 +629,40 @@ export class CollectionEditorModal extends Modal {
       },
     );
     modal.open();
+  }
+	
+  private openTextPinEditor(
+    preset: TextPinPreset,
+    onUpdated: () => void,
+  ): void {
+    new TextPinPresetEditorModal(this.app, preset, (updated) => {
+      preset.name = updated.name;
+      preset.states = updated.states;
+      preset.style = updated.style;
+      preset.layerName = updated.layerName;
+      preset.defaultHud = updated.defaultHud;
+      preset.defaultScaleLikeSticker =
+        updated.defaultScaleLikeSticker;
+      onUpdated();
+    }).open();
+  }
+	
+  private openNumberPinEditor(
+    preset: NumericPinPreset,
+    onUpdated: () => void,
+  ): void {
+    new NumberPinPresetEditorModal(this.app, preset, (updated) => {
+      preset.name = updated.name;
+      preset.initialValue = updated.initialValue;
+      preset.minValue = updated.minValue;
+      preset.maxValue = updated.maxValue;
+      preset.step = updated.step;
+      preset.style = updated.style;
+      preset.layerName = updated.layerName;
+      preset.defaultHud = updated.defaultHud;
+      preset.defaultScaleLikeSticker = updated.defaultScaleLikeSticker;
+      onUpdated();
+    }).open();
   }
 
   onClose(): void {
@@ -734,6 +904,643 @@ export class SwapFramesEditorModal extends Modal {
     });
 
     hide();
+  }
+}
+
+function defaultTextPinStyle(): TextPinStyle {
+  return {
+    fontFamily: "var(--font-text)",
+    fontSize: 14,
+    color: "var(--text-normal)",
+    fontWeight: "400",
+    backgroundColor: "transparent",
+    borderColor: "transparent",
+    paddingX: 4,
+    paddingY: 2,
+    textAlign: "left",
+		anchorX: "left",
+  };
+}
+
+function normalizeNumericValue(
+  value: unknown,
+  fallback: number,
+): number {
+  const numeric = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(numeric) ? numeric : fallback;
+}
+
+function renderPinStyleFields(
+  contentEl: HTMLElement,
+  style: TextPinStyle,
+): void {
+  const styleGrid = contentEl.createDiv({
+    cls: "zoommap-text-pin-style-grid",
+  });
+
+  const addField = (
+    label: string,
+    build: (field: HTMLDivElement) => void,
+    desc?: string,
+  ): void => {
+    const field = styleGrid.createDiv({
+      cls: "zoommap-text-pin-style-field",
+    });
+    field.createEl("label", { text: label });
+    build(field);
+    if (desc) {
+      field.createDiv({
+        cls: "zoommap-text-pin-style-field__desc",
+        text: desc,
+      });
+    }
+  };
+
+  addField("Font family", (field) => {
+    const input = field.createEl("input", { type: "text" });
+    input.value = style.fontFamily ?? "var(--font-text)";
+    input.oninput = () => {
+      style.fontFamily = input.value.trim() || "var(--font-text)";
+    };
+  });
+
+  addField("Font size (px)", (field) => {
+    const input = field.createEl("input", { type: "number" });
+    input.value = String(style.fontSize ?? 14);
+    input.oninput = () => {
+      const n = Number(input.value.replace(",", "."));
+      if (Number.isFinite(n) && n > 1) style.fontSize = n;
+    };
+  });
+
+  addField("Text color", (field) => {
+    const input = field.createEl("input", { type: "text" });
+    input.value = style.color ?? "var(--text-normal)";
+    input.oninput = () => {
+      style.color = input.value.trim() || "var(--text-normal)";
+    };
+  });
+
+  addField("Font weight", (field) => {
+    const input = field.createEl("input", { type: "text" });
+    input.value = style.fontWeight ?? "400";
+    input.oninput = () => {
+      style.fontWeight = input.value.trim() || undefined;
+    };
+  });
+
+  addField("Italic", (field) => {
+    const toggle = field.createEl("input", { type: "checkbox" });
+    toggle.checked = !!style.italic;
+    toggle.onchange = () => {
+      style.italic = toggle.checked || undefined;
+    };
+  });
+
+  addField("Background color", (field) => {
+    const input = field.createEl("input", { type: "text" });
+    input.value = style.backgroundColor ?? "transparent";
+    input.oninput = () => {
+      style.backgroundColor = input.value.trim() || "transparent";
+    };
+  });
+
+  addField("Border color", (field) => {
+    const input = field.createEl("input", { type: "text" });
+    input.value = style.borderColor ?? "transparent";
+    input.oninput = () => {
+      style.borderColor = input.value.trim() || "transparent";
+    };
+  });
+
+  addField("Text alignment", (field) => {
+    const select = field.createEl("select");
+    select.createEl("option", { text: "Left", value: "left" });
+    select.createEl("option", { text: "Center", value: "center" });
+    select.createEl("option", { text: "Right", value: "right" });
+    select.value = style.textAlign ?? "left";
+    select.onchange = () => {
+      style.textAlign =
+        select.value === "center" || select.value === "right"
+          ? select.value
+          : "left";
+    };
+  });
+
+  addField("Horizontal pin anchor", (field) => {
+    const select = field.createEl("select");
+    select.createEl("option", { text: "Left edge", value: "left" });
+    select.createEl("option", { text: "Center", value: "center" });
+    select.createEl("option", { text: "Right edge", value: "right" });
+    select.value = style.anchorX ?? "left";
+    select.onchange = () => {
+      style.anchorX =
+        select.value === "center" || select.value === "right"
+          ? select.value
+          : "left";
+    };
+  });
+
+  addField("Padding X (px)", (field) => {
+    const input = field.createEl("input", { type: "number" });
+    input.value = String(style.paddingX ?? 4);
+    input.oninput = () => {
+      const n = Number(input.value.replace(",", "."));
+      if (Number.isFinite(n) && n >= 0) style.paddingX = n;
+    };
+  });
+
+  addField("Padding Y (px)", (field) => {
+    const input = field.createEl("input", { type: "number" });
+    input.value = String(style.paddingY ?? 2);
+    input.oninput = () => {
+      const n = Number(input.value.replace(",", "."));
+      if (Number.isFinite(n) && n >= 0) style.paddingY = n;
+    };
+  });
+}
+
+export class NumberPinPresetEditorModal extends Modal {
+  private working: NumericPinPreset;
+  private onSave: (preset: NumericPinPreset) => void;
+
+  constructor(
+    app: App,
+    preset: NumericPinPreset,
+    onSave: (preset: NumericPinPreset) => void,
+  ) {
+    super(app);
+    this.working = deepClone(preset);
+    this.working.initialValue = normalizeNumericValue(
+      this.working.initialValue,
+      0,
+    );
+    this.working.step = Math.max(
+      0.000001,
+      normalizeNumericValue(this.working.step, 1),
+    );
+    this.working.style = {
+      ...defaultTextPinStyle(),
+      ...(this.working.style ?? {}),
+    };
+    this.onSave = onSave;
+  }
+
+  onOpen(): void {
+    const { contentEl } = this;
+    contentEl.empty();
+    contentEl.createEl("h2", { text: "Number pin" });
+
+    new Setting(contentEl).setName("Name").addText((t) => {
+      t.setValue(this.working.name ?? "");
+      t.onChange((v) => {
+        this.working.name = v.trim();
+      });
+    });
+
+    new Setting(contentEl)
+      .setName("Initial value")
+      .addText((t) => {
+        t.inputEl.type = "number";
+        t.setValue(String(this.working.initialValue));
+        t.onChange((v) => {
+          this.working.initialValue = normalizeNumericValue(v, 0);
+        });
+      });
+
+    new Setting(contentEl)
+      .setName("Range: minimum / maximum")
+      .setDesc("Leave a field empty for no limit in that direction.")
+      .addText((t) => {
+        t.inputEl.type = "number";
+        t.setValue(
+          Number.isFinite(this.working.minValue)
+            ? String(this.working.minValue)
+            : "",
+        );
+        t.onChange((v) => {
+          const raw = v.trim();
+          this.working.minValue = raw
+            ? normalizeNumericValue(raw, 0)
+            : undefined;
+        });
+      })
+      .addText((t) => {
+        t.inputEl.type = "number";
+        t.setValue(
+          Number.isFinite(this.working.maxValue)
+            ? String(this.working.maxValue)
+            : "",
+        );
+        t.onChange((v) => {
+          const raw = v.trim();
+          this.working.maxValue = raw
+            ? normalizeNumericValue(raw, 0)
+            : undefined;
+        });
+      });
+
+    new Setting(contentEl)
+      .setName("Wheel step")
+      .setDesc("Normal mouse wheel changes this amount. Hold Shift for 10×.")
+      .addText((t) => {
+        t.inputEl.type = "number";
+        t.inputEl.min = "0.000001";
+        t.setValue(String(this.working.step ?? 1));
+        t.onChange((v) => {
+          const n = normalizeNumericValue(v, 1);
+          if (n > 0) this.working.step = n;
+        });
+      });
+
+    new Setting(contentEl)
+      .setName("Marker layer name (optional)")
+      .setDesc("New number pins use this marker layer; it is created if missing.")
+      .addText((t) => {
+        t.setValue(this.working.layerName ?? "");
+        t.onChange((v) => {
+          this.working.layerName = v.trim() || undefined;
+        });
+      });
+
+    new Setting(contentEl)
+      .setName("Place as HUD pin by default")
+      .addToggle((tg) => {
+        tg.setValue(!!this.working.defaultHud).onChange((on) => {
+          this.working.defaultHud = on || undefined;
+        });
+      });
+
+    new Setting(contentEl)
+      .setName("Scale like sticker by default")
+      .addToggle((tg) => {
+        tg.setValue(!!this.working.defaultScaleLikeSticker).onChange((on) => {
+          this.working.defaultScaleLikeSticker = on || undefined;
+        });
+      });
+
+    contentEl.createEl("h3", { text: "Style" });
+    renderPinStyleFields(
+      contentEl,
+      this.working.style ??= defaultTextPinStyle(),
+    );
+
+    const footer = contentEl.createDiv({ cls: "zoommap-modal-footer" });
+    footer.createEl("button", { text: "Save" }).onclick = () => {
+      this.working.name = this.working.name.trim() || "Number pin";
+      this.working.initialValue = normalizeNumericValue(
+        this.working.initialValue,
+        0,
+      );
+      this.working.step = Math.max(
+        0.000001,
+        normalizeNumericValue(this.working.step, 1),
+      );
+
+      if (
+        Number.isFinite(this.working.minValue) &&
+        Number.isFinite(this.working.maxValue) &&
+        (this.working.minValue as number) > (this.working.maxValue as number)
+      ) {
+        [this.working.minValue, this.working.maxValue] = [
+          this.working.maxValue,
+          this.working.minValue,
+        ];
+      }
+
+      this.close();
+      this.onSave(this.working);
+    };
+
+    footer.createEl("button", { text: "Cancel" }).onclick = () => {
+      this.close();
+    };
+  }
+
+  onClose(): void {
+    this.contentEl.empty();
+  }
+}
+
+export class TextPinPresetEditorModal extends Modal {
+  private working: TextPinPreset;
+  private onSave: (preset: TextPinPreset) => void;
+
+  constructor(
+    app: App,
+    preset: TextPinPreset,
+    onSave: (preset: TextPinPreset) => void,
+  ) {
+    super(app);
+    this.working = deepClone(preset);
+    this.working.states ??= [];
+    this.working.style = {
+      ...defaultTextPinStyle(),
+      ...(this.working.style ?? {}),
+    };
+    this.onSave = onSave;
+  }
+
+  onOpen(): void {
+    const { contentEl } = this;
+    contentEl.empty();
+    contentEl.createEl("h2", { text: "Text pin" });
+
+    new Setting(contentEl)
+      .setName("Name")
+      .addText((t) => {
+        t.setValue(this.working.name ?? "");
+        t.onChange((v) => {
+          this.working.name = v.trim();
+        });
+      });
+
+    new Setting(contentEl)
+      .setName("Marker layer name (optional)")
+      .setDesc("New text pins use this marker layer; it is created if missing.")
+      .addText((t) => {
+        t.setPlaceholder("Layer");
+        t.setValue(this.working.layerName ?? "");
+        t.onChange((v) => {
+          this.working.layerName = v.trim() || undefined;
+        });
+      });
+
+    new Setting(contentEl)
+      .setName("Place as HUD pin by default")
+      .setDesc("New pins remain fixed in viewport space.")
+      .addToggle((tg) => {
+        tg.setValue(!!this.working.defaultHud).onChange((on) => {
+          this.working.defaultHud = on || undefined;
+        });
+      });
+
+    new Setting(contentEl)
+      .setName("Scale like sticker by default")
+      .setDesc("New world pins scale together with the map.")
+      .addToggle((tg) => {
+        tg.setValue(!!this.working.defaultScaleLikeSticker).onChange((on) => {
+          this.working.defaultScaleLikeSticker = on || undefined;
+        });
+      });
+
+    contentEl.createEl("h3", { text: "Style" });
+    const style = (this.working.style ??= defaultTextPinStyle());
+
+    const styleGrid = contentEl.createDiv({
+      cls: "zoommap-text-pin-style-grid",
+    });
+
+    const addStyleField = (
+      label: string,
+      build: (field: HTMLDivElement) => void,
+      desc?: string,
+    ): void => {
+      const field = styleGrid.createDiv({
+        cls: "zoommap-text-pin-style-field",
+      });
+      field.createEl("label", { text: label });
+      build(field);
+
+      if (desc) {
+        field.createDiv({
+          cls: "zoommap-text-pin-style-field__desc",
+          text: desc,
+        });
+      }
+    };
+
+    addStyleField("Font family", (field) => {
+      const input = field.createEl("input", { type: "text" });
+      input.placeholder = "var(--font-text)";
+      input.value = style.fontFamily ?? "var(--font-text)";
+      input.oninput = () => {
+        style.fontFamily = input.value.trim() || "var(--font-text)";
+      };
+    });
+
+    addStyleField("Font size (px)", (field) => {
+      const input = field.createEl("input", { type: "number" });
+      input.value = String(style.fontSize ?? 14);
+      input.oninput = () => {
+        const n = Number(input.value.replace(",", "."));
+        if (Number.isFinite(n) && n > 1) style.fontSize = n;
+      };
+    });
+
+    addStyleField("Text color", (field) => {
+      const input = field.createEl("input", { type: "text" });
+      input.placeholder = "var(--text-normal)";
+      input.value = style.color ?? "var(--text-normal)";
+      input.oninput = () => {
+        style.color = input.value.trim() || "var(--text-normal)";
+      };
+    });
+
+    addStyleField("Font weight", (field) => {
+      const input = field.createEl("input", { type: "text" });
+      input.placeholder = "400";
+      input.value = style.fontWeight ?? "400";
+      input.oninput = () => {
+        style.fontWeight = input.value.trim() || undefined;
+      };
+    });
+
+    addStyleField("Italic", (field) => {
+      const toggle = field.createEl("input", { type: "checkbox" });
+      toggle.checked = !!style.italic;
+      toggle.onchange = () => {
+        style.italic = toggle.checked || undefined;
+      };
+    });
+
+    addStyleField("Background color", (field) => {
+      const input = field.createEl("input", { type: "text" });
+      input.placeholder = "transparent";
+      input.value = style.backgroundColor ?? "transparent";
+      input.oninput = () => {
+        style.backgroundColor = input.value.trim() || "transparent";
+      };
+    });
+
+    addStyleField("Border color", (field) => {
+      const input = field.createEl("input", { type: "text" });
+      input.placeholder = "transparent";
+      input.value = style.borderColor ?? "transparent";
+      input.oninput = () => {
+        style.borderColor = input.value.trim() || "transparent";
+      };
+    });
+
+    addStyleField("Text alignment", (field) => {
+      const select = field.createEl("select");
+      select.createEl("option", { text: "Left", value: "left" });
+      select.createEl("option", { text: "Center", value: "center" });
+      select.createEl("option", { text: "Right", value: "right" });
+      select.value = style.textAlign ?? "left";
+      select.onchange = () => {
+        style.textAlign =
+          select.value === "center" || select.value === "right"
+            ? select.value
+            : "left";
+      };
+    });
+
+    addStyleField(
+      "Horizontal pin anchor",
+      (field) => {
+        const select = field.createEl("select");
+        select.createEl("option", {
+          text: "Left edge (recommended)",
+          value: "left",
+        });
+        select.createEl("option", { text: "Center", value: "center" });
+        select.createEl("option", { text: "Right edge", value: "right" });
+        select.value = style.anchorX ?? "left";
+        select.onchange = () => {
+          style.anchorX =
+            select.value === "center" || select.value === "right"
+              ? select.value
+              : "left";
+        };
+      },
+      "Fixed map point when states have different text lengths.",
+    );
+
+    addStyleField("Padding X (px)", (field) => {
+      const input = field.createEl("input", { type: "number" });
+      input.value = String(style.paddingX ?? 4);
+      input.oninput = () => {
+        const n = Number(input.value.replace(",", "."));
+        if (Number.isFinite(n) && n >= 0) style.paddingX = n;
+      };
+    });
+
+    addStyleField("Padding Y (px)", (field) => {
+      const input = field.createEl("input", { type: "number" });
+      input.value = String(style.paddingY ?? 2);
+      input.oninput = () => {
+        const n = Number(input.value.replace(",", "."));
+        if (Number.isFinite(n) && n >= 0) style.paddingY = n;
+      };
+    });
+
+    contentEl.createEl("h3", { text: "States" });
+    const statesWrap = contentEl.createDiv();
+
+    const renderStates = () => {
+      statesWrap.empty();
+      const states = (this.working.states ??= []);
+
+      if (states.length === 0) {
+        statesWrap
+          .createDiv({ text: "No states configured." })
+          .addClass("zoommap-muted");
+      }
+
+      for (let index = 0; index < states.length; index += 1) {
+        const state = states[index];
+        const row = statesWrap.createDiv({
+          cls: "zoommap-text-pin-state-row",
+        });
+
+        const name = row.createEl("input", { type: "text" });
+        name.placeholder = "State name";
+        name.value = state.name ?? "";
+        name.oninput = () => {
+          state.name = name.value.trim();
+        };
+
+        const text = row.createEl("textarea");
+        text.rows = 3;
+        text.placeholder = "Text shown on the map. Line breaks are preserved.";
+        text.value = state.text ?? "";
+        text.oninput = () => {
+          state.text = text.value;
+        };
+
+        const del = row.createEl("button", { text: "Delete" });
+        del.onclick = () => {
+          states.splice(index, 1);
+          renderStates();
+        };
+      }
+
+      const add = statesWrap.createEl("button", { text: "Add state" });
+      add.onclick = () => {
+        const state: TextPinState = {
+          id: `state-${Math.random().toString(36).slice(2, 8)}`,
+          name: `State ${states.length + 1}`,
+          text: "",
+        };
+        states.push(state);
+        renderStates();
+      };
+    };
+
+    renderStates();
+
+    const footer = contentEl.createDiv({ cls: "zoommap-modal-footer" });
+    footer.createEl("button", { text: "Save" }).onclick = () => {
+      this.working.name = this.working.name.trim() || "Text pin";
+      this.working.states = (this.working.states ?? []).map((state) => ({
+        id:
+          state.id?.trim() ||
+          `state-${Math.random().toString(36).slice(2, 8)}`,
+        name: state.name?.trim() || "State",
+        text: state.text ?? "",
+      }));
+
+      this.normalizeStyle();
+      this.close();
+      this.onSave(this.working);
+    };
+
+    footer.createEl("button", { text: "Cancel" }).onclick = () => {
+      this.close();
+    };
+  }
+
+  onClose(): void {
+    this.contentEl.empty();
+  }
+
+  private normalizeStyle(): void {
+    const style = (this.working.style ??= defaultTextPinStyle());
+
+    style.fontFamily =
+      (style.fontFamily ?? "").trim() || "var(--font-text)";
+    style.color =
+      (style.color ?? "").trim() || "var(--text-normal)";
+    style.backgroundColor =
+      (style.backgroundColor ?? "").trim() || "transparent";
+    style.borderColor =
+      (style.borderColor ?? "").trim() || "transparent";
+
+    if (!Number.isFinite(style.fontSize) || (style.fontSize ?? 0) <= 1) {
+      style.fontSize = 14;
+    }
+    if (!Number.isFinite(style.paddingX) || (style.paddingX ?? 0) < 0) {
+      style.paddingX = 4;
+    }
+    if (!Number.isFinite(style.paddingY) || (style.paddingY ?? 0) < 0) {
+      style.paddingY = 2;
+    }
+    if (
+      style.textAlign !== "left" &&
+      style.textAlign !== "center" &&
+      style.textAlign !== "right"
+    ) {
+      style.textAlign = "left";
+    }
+
+    if (
+      style.anchorX !== "left" &&
+      style.anchorX !== "center" &&
+      style.anchorX !== "right"
+    ) {
+      style.anchorX = "left";
+    }
   }
 }
 

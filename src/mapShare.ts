@@ -17,6 +17,7 @@ import type {
   PingPreset,
   StickerPreset,
   SwapPinPreset,
+	TextPinPreset,
   MapInstance,
   MapShareExportContext,
 } from "./map";
@@ -58,6 +59,7 @@ interface BundleCollectionSubset {
   stickers: StickerPreset[];
   swapPins: SwapPinPreset[];
   pingPins: PingPreset[];
+	textPins: TextPinPreset[];
 }
 
 interface ZoomMapBundleV1 {
@@ -131,6 +133,7 @@ interface CollectionImportResult {
   warnings: string[];
   swapIdMap: Map<string, string>;
   pingIdMap: Map<string, string>;
+	textPinIdMap: Map<string, string>;
 }
 
 interface PreparedExport {
@@ -626,6 +629,12 @@ function normalizePingSignature(preset: PingPreset): string {
   return stableStringify(copy);
 }
 
+function normalizeTextPinSignature(preset: TextPinPreset): string {
+  const copy = deepClone(preset);
+  delete (copy as { id?: string }).id;
+  return stableStringify(copy);
+}
+
 function normalizeStickerSignature(preset: StickerPreset): string {
   return stableStringify(preset);
 }
@@ -680,12 +689,14 @@ function ensureCollectionArrays(col: BaseCollection): void {
     stickers: [],
     swapPins: [],
     pingPins: [],
+		textPins: [],
   };
   col.include.pinKeys ??= [];
   col.include.favorites ??= [];
   col.include.stickers ??= [];
   col.include.swapPins ??= [];
   col.include.pingPins ??= [];
+	col.include.textPins ??= [];
 }
 
 function createSyntheticStickerPresets(data: MarkerFileData): StickerPreset[] {
@@ -722,6 +733,19 @@ function findPingPreset(plugin: ZoomMapPlugin, id: string): PingPreset | null {
   const cols = plugin.settings.baseCollections ?? [];
   for (const col of cols) {
     const found = (col.include?.pingPins ?? []).find((pp) => pp.id === id);
+    if (found) return deepClone(found);
+  }
+  return null;
+}
+
+function findTextPinPreset(
+  plugin: ZoomMapPlugin,
+  id: string,
+): TextPinPreset | null {
+  for (const collection of plugin.settings.baseCollections ?? []) {
+    const found = (collection.include?.textPins ?? []).find(
+      (preset) => preset.id === id,
+    );
     if (found) return deepClone(found);
   }
   return null;
@@ -767,11 +791,13 @@ function collectUsedCollectionSubset(
   const pinKeys = new Set<string>();
   const swapPins: SwapPinPreset[] = [];
   const pingPins: PingPreset[] = [];
+	const textPins: TextPinPreset[] = [];
   const seenSwap = new Set<string>();
   const seenPing = new Set<string>();
+	const seenTextPin = new Set<string>();
 
   for (const marker of data.markers ?? []) {
-    if (marker.type !== "sticker") {
+    if (marker.type !== "sticker" && marker.type !== "text") {
       const key = (marker.iconKey ?? plugin.settings.defaultIconKey ?? "").trim();
       if (key) pinKeys.add(key);
     }
@@ -797,6 +823,18 @@ function collectUsedCollectionSubset(
         if (key) pinKeys.add(key);
       }
     }
+		
+    if (
+      marker.type === "text" &&
+      marker.textPinKey &&
+      !seenTextPin.has(marker.textPinKey)
+    ) {
+      const preset = findTextPinPreset(plugin, marker.textPinKey);
+      if (preset) {
+        textPins.push(preset);
+        seenTextPin.add(marker.textPinKey);
+      }
+    }
   }
 
   return {
@@ -806,6 +844,7 @@ function collectUsedCollectionSubset(
     stickers: createSyntheticStickerPresets(data),
     swapPins,
     pingPins,
+		textPins,
   };
 }
 
@@ -819,7 +858,7 @@ function collectUsedIconKeys(
   let needsFallbackDefault = false;
 
   for (const marker of data.markers ?? []) {
-    if (marker.type === "sticker") continue;
+    if (marker.type === "sticker" || marker.type === "text") continue;
     const key = (marker.iconKey ?? "").trim();
     if (key) keys.add(key);
     else needsFallbackDefault = true;
@@ -1455,6 +1494,8 @@ function remapCollectionSubset(
     iconKey: pp.iconKey ? (iconKeyMap.get(pp.iconKey) ?? pp.iconKey) : pp.iconKey,
     noteFolder: notesRoot,
   }));
+	
+  out.textPins = (out.textPins ?? []).map((preset) => deepClone(preset));
 
   return out;
 }
@@ -1654,17 +1695,36 @@ function importCollectionSubset(
   const warnings: string[] = [];
   const swapIdMap = new Map<string, string>();
   const pingIdMap = new Map<string, string>();
+	const textPinIdMap = new Map<string, string>();
 
   if (!subset) {
-    return { changed: false, warnings, swapIdMap, pingIdMap };
+    return {
+      changed: false,
+      warnings,
+      swapIdMap,
+      pingIdMap,
+      textPinIdMap,
+    };
   }
 
-  const needsCollection = (subset.swapPins?.length ?? 0) > 0 || (subset.pingPins?.length ?? 0) > 0;
+  const needsCollection =
+    (subset.swapPins?.length ?? 0) > 0 ||
+    (subset.pingPins?.length ?? 0) > 0 ||
+    (subset.textPins?.length ?? 0) > 0;
+
   if (mode === "none") {
     if (needsCollection) {
-      warnings.push("Collections were skipped. Swap pins and party pins may not work until their presets are imported.");
+      warnings.push(
+        "Collections were skipped. Swap pins, party pins and text pins may not work until their presets are imported.",
+      );
     }
-    return { changed: false, warnings, swapIdMap, pingIdMap };
+    return {
+      changed: false,
+      warnings,
+      swapIdMap,
+      pingIdMap,
+      textPinIdMap,
+    };
   }
 
   const collections = (plugin.settings.baseCollections ??= []);
@@ -1689,6 +1749,7 @@ function importCollectionSubset(
         stickers: [],
         swapPins: [],
         pingPins: [],
+				textPins: [],
       },
     };
     collections.push(target);
@@ -1723,6 +1784,7 @@ function importCollectionSubset(
   const takenIds = new Set<string>(collections.flatMap((c) => [
     ...(c.include?.swapPins ?? []).map((p) => p.id),
     ...(c.include?.pingPins ?? []).map((p) => p.id),
+		...(c.include?.textPins ?? []).map((p) => p.id),
   ]));
 
   for (const preset of subset.swapPins ?? []) {
@@ -1755,15 +1817,48 @@ function importCollectionSubset(
     changed = true;
   }
 
-  return { changed, warnings, swapIdMap, pingIdMap };
+  for (const preset of subset.textPins ?? []) {
+    const signature = normalizeTextPinSignature(preset);
+    const existing = (target.include.textPins ?? []).find(
+      (candidate) =>
+        normalizeTextPinSignature(candidate) === signature,
+    );
+
+    if (existing) {
+      textPinIdMap.set(preset.id, existing.id);
+      continue;
+    }
+
+    const clone = deepClone(preset);
+    clone.id = uniqueCollectionItemId("text", takenIds, clone.id);
+    (target.include.textPins ??= []).push(clone);
+    textPinIdMap.set(preset.id, clone.id);
+    changed = true;
+  }
+
+  return {
+    changed,
+    warnings,
+    swapIdMap,
+    pingIdMap,
+    textPinIdMap,
+  };
 }
 
-function remapImportedPresetIds(data: MarkerFileData, swapIdMap: Map<string, string>, pingIdMap: Map<string, string>): MarkerFileData {
+function remapImportedPresetIds(
+  data: MarkerFileData,
+  swapIdMap: Map<string, string>,
+  pingIdMap: Map<string, string>,
+  textPinIdMap: Map<string, string>,
+): MarkerFileData {
   const out = deepClone(data);
   out.markers = (out.markers ?? []).map((m) => ({
     ...m,
     swapKey: m.swapKey ? (swapIdMap.get(m.swapKey) ?? m.swapKey) : m.swapKey,
     pingPresetId: m.pingPresetId ? (pingIdMap.get(m.pingPresetId) ?? m.pingPresetId) : m.pingPresetId,
+    textPinKey: m.textPinKey
+      ? (textPinIdMap.get(m.textPinKey) ?? m.textPinKey)
+      : m.textPinKey,
   }));
   return out;
 }
@@ -1926,7 +2021,12 @@ async function importBundleToVault(
 
     warnings.push(...collectionImport.warnings);
 
-    data = remapImportedPresetIds(data, collectionImport.swapIdMap, collectionImport.pingIdMap);
+     data = remapImportedPresetIds(
+       data,
+       collectionImport.swapIdMap,
+       collectionImport.pingIdMap,
+       collectionImport.textPinIdMap,
+     );
 
     const settingsChanged = importedIcons.changed || collectionImport.changed;
 
@@ -2555,7 +2655,8 @@ export class ImportMapBundleModal extends Modal {
       (bundle.collectionSubset?.swapPins?.length ?? 0) > 0 ||
       (bundle.collectionSubset?.pingPins?.length ?? 0) > 0 ||
       (bundle.collectionSubset?.pinKeys?.length ?? 0) > 0 ||
-      (bundle.collectionSubset?.stickers?.length ?? 0) > 0;
+      (bundle.collectionSubset?.stickers?.length ?? 0) > 0 ||
+      (bundle.collectionSubset?.textPins?.length ?? 0) > 0;
 
     if (hasCollectionSubset) {
       const collections = existingCollectionOptions(this.plugin);

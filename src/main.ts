@@ -238,6 +238,7 @@ const DEFAULT_SETTINGS: ZoomMapSettingsExtended = {
   travelRulesPacks: [],
   defaultScaleLikeSticker: false,
   enableDrawing: false,
+	drawingOverlaysFolder: "ZoomMap/draw-overlays",
   preferActiveLayerInEditor: false,
   enableTextLayers: false,
   enableMeasurePro: false,
@@ -250,6 +251,7 @@ const DEFAULT_SETTINGS: ZoomMapSettingsExtended = {
   showImageIconPreviewInSettings: false,
   enableGrid: false,
   middleClickOpensLinkInNewTab: false,
+	normalizePinCursors: false,
   enableSecondScreen: false,
   secondScreenFolder: "ZoomMap/SecondScreen",
   openZoomMapNotesInReadingMode: false,
@@ -1543,23 +1545,25 @@ export default class ZoomMapPlugin extends Plugin {
       this.settings.travelPerDay.value = 8;
     }
     this.settings.travelPerDay.unit = (this.settings.travelPerDay.unit ?? "").trim() || "h";
-	this.settings.enableTextLayers ??= false;
-	this.settings.enableMeasurePro ??= false;
-	this.settings.showLinkFileNameInTooltip ??= false;
-	this.settings.showZoomButtonsHud ??= false;
-	this.settings.enableGrid ??= false;
-	this.settings.applyHoverPopoverSizeGlobally ??= false;
+		this.settings.enableTextLayers ??= false;
+		this.settings.enableMeasurePro ??= false;
+		this.settings.drawingOverlaysFolder ??= "ZoomMap/draw-overlays";
+		this.settings.showLinkFileNameInTooltip ??= false;
+		this.settings.showZoomButtonsHud ??= false;
+		this.settings.enableGrid ??= false;
+		this.settings.applyHoverPopoverSizeGlobally ??= false;
 	
     this.settings.enableSessionImageCache ??= false;
     this.settings.sessionImageCacheMb ??= 512;
     this.settings.keepOverlaysLoaded ??= false;
     this.settings.preferCanvasImagesWhenCaching ??= false;
-	this.settings.svgRasterMaxScale ??= 8;
-	this.settings.showImageIconPreviewInSettings ??= false;
-	this.settings.middleClickOpensLinkInNewTab ??= false;
+		this.settings.svgRasterMaxScale ??= 8;
+		this.settings.showImageIconPreviewInSettings ??= false;
+		this.settings.middleClickOpensLinkInNewTab ??= false;
+    this.settings.normalizePinCursors ??= false;
     this.settings.enableSecondScreen ??= false;
     this.settings.secondScreenFolder ??= "ZoomMap/SecondScreen";
-	this.settings.openZoomMapNotesInReadingMode ??= false;
+		this.settings.openZoomMapNotesInReadingMode ??= false;
 
     // Icons: collection filter toggle
     for (const ico of (this.settings.icons ?? [])) {
@@ -1567,12 +1571,33 @@ export default class ZoomMapPlugin extends Plugin {
         (ico as { inCollections: boolean }).inCollections = true;
       }
     }
+
+    for (const collection of this.settings.baseCollections ?? []) {
+      collection.bindings ??= { basePaths: [] };
+      collection.bindings.basePaths ??= [];
+      collection.include ??= {
+        pinKeys: [],
+        favorites: [],
+        stickers: [],
+        swapPins: [],
+        pingPins: [],
+        textPins: [],
+				numberPins: [],
+      };
+      collection.include.pinKeys ??= [];
+      collection.include.favorites ??= [];
+      collection.include.stickers ??= [];
+      collection.include.swapPins ??= [];
+      collection.include.pingPins ??= [];
+      collection.include.textPins ??= [];
+			collection.include.numberPins ??= [];
+    }
   }
 
   async saveSettings(): Promise<void> {
     await this.saveData(this.settings);
-	this.applyGlobalHoverPopoverSettings();
-	this.notifyMapInstancesSettingsChanged();
+		this.applyGlobalHoverPopoverSettings();
+		this.notifyMapInstancesSettingsChanged();
     this.applyImageCacheSettings();
   }
   
@@ -1613,7 +1638,7 @@ export default class ZoomMapPlugin extends Plugin {
       version: 1,
       icons: this.settings.icons ?? [],
       baseCollections: this.settings.baseCollections ?? [],
-	  travelRulesPacks: this.settings.travelRulesPacks ?? [],
+			travelRulesPacks: this.settings.travelRulesPacks ?? [],
       exportedAt: new Date().toISOString(),
     };
 
@@ -2539,7 +2564,10 @@ class ZoomMapSettingTab extends PluginSettingTab {
               ` • ${c.include?.pinKeys?.length ?? 0} pins` +
               ` • ${c.include?.favorites?.length ?? 0} favorites` +
               ` • ${c.include?.stickers?.length ?? 0} stickers` +
-              ` • ${c.include?.swapPins?.length ?? 0} swap pins`,
+              ` • ${c.include?.swapPins?.length ?? 0} swap pins` +
+              ` • ${c.include?.pingPins?.length ?? 0} party pins` +
+              ` • ${c.include?.textPins?.length ?? 0} text pins` +
+              ` • ${c.include?.numberPins?.length ?? 0} number pins`,
           });
           meta.addClass("zoommap-collections-meta");
 
@@ -2585,7 +2613,15 @@ class ZoomMapSettingTab extends PluginSettingTab {
           id: `col-${Math.random().toString(36).slice(2, 8)}`,
           name: "New Collection",
           bindings: { basePaths: [] },
-          include: { pinKeys: [], favorites: [], stickers: [], swapPins: [], pingPins: [] },
+          include: {
+            pinKeys: [],
+            favorites: [],
+            stickers: [],
+            swapPins: [],
+            pingPins: [],
+            textPins: [],
+						numberPins: [],
+          },
         };
 
         new CollectionEditorModal(this.app, this.plugin, fresh, ({ updated, deleted }) => {

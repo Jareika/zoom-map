@@ -4,7 +4,8 @@ import type { App } from "obsidian";
 export interface SecondScreenLayerItem {
   id: string;
   name: string;
-  selected: boolean;
+  active: boolean;
+  visible: boolean;
 }
 
 export interface SecondScreenLayersModalInput {
@@ -18,6 +19,7 @@ export type SecondScreenLayersModalResult =
   | {
       action: "save";
       markerLayerIds: string[];
+			markerRevealLayerIds: string[];
       drawLayerIds: string[];
       textLayerIds: string[];
 	  showGrids: boolean;
@@ -48,7 +50,7 @@ export class SecondScreenLayersModal extends Modal {
       text: "Choose which layers should be visible when the map is sent to the second screen.",
     });
 
-    this.renderSection(contentEl, "Marker layers", this.input.markerLayers);
+    this.renderMarkerLayerSection(contentEl);
     this.renderSection(contentEl, "Draw layers", this.input.drawLayers);
     this.renderSection(contentEl, "Text layers", this.input.textLayers);
 	
@@ -68,10 +70,19 @@ export class SecondScreenLayersModal extends Modal {
       this.close();
       this.onDone({
         action: "save",
-        markerLayerIds: this.input.markerLayers.filter((x) => x.selected).map((x) => x.id),
-        drawLayerIds: this.input.drawLayers.filter((x) => x.selected).map((x) => x.id),
-        textLayerIds: this.input.textLayers.filter((x) => x.selected).map((x) => x.id),
-		showGrids: this.showGrids,
+        markerLayerIds: this.input.markerLayers
+          .filter((x) => x.active)
+          .map((x) => x.id),
+        markerRevealLayerIds: this.input.markerLayers
+          .filter((x) => x.active && x.visible)
+          .map((x) => x.id),
+        drawLayerIds: this.input.drawLayers
+          .filter((x) => x.active)
+          .map((x) => x.id),
+        textLayerIds: this.input.textLayers
+          .filter((x) => x.active)
+          .map((x) => x.id),
+				showGrids: this.showGrids,
       });
     };
 
@@ -110,9 +121,9 @@ export class SecondScreenLayersModal extends Modal {
       for (const item of items) {
         const row = list.createDiv({ cls: "zoommap-collection-base-row" });
         const cb = row.createEl("input", { type: "checkbox" });
-        cb.checked = item.selected;
+        cb.checked = item.active;
         cb.onchange = () => {
-          item.selected = cb.checked;
+          item.active = cb.checked;
         };
 
         row.createSpan({ text: item.name || "(unnamed)" });
@@ -120,12 +131,99 @@ export class SecondScreenLayersModal extends Modal {
     };
 
     selectAll.onclick = () => {
-      items.forEach((x) => (x.selected = true));
+      items.forEach((x) => (x.active = true));
       rerender();
     };
 
     selectNone.onclick = () => {
-      items.forEach((x) => (x.selected = false));
+      items.forEach((x) => (x.active = false));
+      rerender();
+    };
+
+    rerender();
+  }
+
+  private renderMarkerLayerSection(parent: HTMLElement): void {
+    parent.createEl("h3", { text: "Marker layers" });
+    parent.createDiv({
+      text:
+        "Active includes the layer on the player screen. Visible reveals all markers in that layer immediately; otherwise markers must be revealed individually.",
+      cls: "zoommap-muted",
+    });
+
+    const actions = parent.createDiv({ cls: "zoommap-modal-footer" });
+    const allActive = actions.createEl("button", { text: "Activate all" });
+    const noneActive = actions.createEl("button", { text: "Deactivate all" });
+    const allVisible = actions.createEl("button", { text: "Reveal all" });
+    const noneVisible = actions.createEl("button", { text: "Hide all" });
+
+    const list = parent.createDiv({
+      cls: "zoommap-second-screen-marker-layers",
+    });
+
+    const rerender = () => {
+      list.empty();
+
+      const header = list.createDiv({
+        cls: "zoommap-second-screen-marker-layers__header",
+      });
+      header.createSpan({ text: "Marker layer" });
+      header.createSpan({ text: "Active" });
+      header.createSpan({ text: "Visible" });
+
+      for (const item of this.input.markerLayers) {
+        const row = list.createDiv({
+          cls: "zoommap-second-screen-marker-layers__row",
+        });
+
+        row.createSpan({ text: item.name || "(unnamed)" });
+
+        const active = row.createEl("input", { type: "checkbox" });
+        active.checked = item.active;
+        active.setAttr("aria-label", `Show ${item.name} on player screen`);
+        active.onchange = () => {
+          item.active = active.checked;
+          if (!item.active) item.visible = false;
+          rerender();
+        };
+
+        const visible = row.createEl("input", { type: "checkbox" });
+        visible.checked = item.active && item.visible;
+        visible.disabled = !item.active;
+        visible.setAttr("aria-label", `Reveal all markers from ${item.name}`);
+        visible.onchange = () => {
+          item.visible = visible.checked;
+        };
+      }
+    };
+
+    allActive.onclick = () => {
+      this.input.markerLayers.forEach((item) => {
+        item.active = true;
+      });
+      rerender();
+    };
+
+    noneActive.onclick = () => {
+      this.input.markerLayers.forEach((item) => {
+        item.active = false;
+        item.visible = false;
+      });
+      rerender();
+    };
+
+    allVisible.onclick = () => {
+      this.input.markerLayers.forEach((item) => {
+        item.active = true;
+        item.visible = true;
+      });
+      rerender();
+    };
+
+    noneVisible.onclick = () => {
+      this.input.markerLayers.forEach((item) => {
+        item.visible = false;
+      });
       rerender();
     };
 

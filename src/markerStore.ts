@@ -183,6 +183,8 @@ export type MarkerKind =
   | "swap"
   | "switch"
   | "dice"
+	| "text"
+	| "number"
   | "ping";
 
 export type PingDistanceUnit = "m" | "km" | "mi" | "ft" | "custom";
@@ -243,6 +245,12 @@ export interface Marker {
   
   diceRolls?: DiceRollSpec[];
   diceRender3d?: boolean;
+	
+  textPinKey?: string;
+  textPinStateId?: string;
+	
+  numberPinKey?: string;
+  numberPinValue?: number;
   
   // Ping pins (special markers that create/update a ping note) 
   pingPresetId?: string;
@@ -312,6 +320,11 @@ export interface SecondScreenViewState {
 
 export interface SecondScreenConfig {
   markerLayerIds?: string[];
+  markerRevealLayerIds?: string[];
+  /**
+   * Legacy global mode. Read only for migration, do not write for new data.
+   */
+  markerVisibilityMode?: "manual" | "selected-layers";
   drawLayerIds?: string[];
   showGrids?: boolean;
   textLayerIds?: string[];
@@ -438,6 +451,10 @@ export function sanitizeMarkerFileDataForSave(data: MarkerFileData): MarkerFileD
 
   delete out.image;
   delete out.deleted;
+	
+  if (out.secondScreen) {
+    delete out.secondScreen.markerVisibilityMode;
+  }
 
   const du = (out.measurement?.displayUnit as unknown as string | undefined) ?? "";
   if (out.measurement && du) {
@@ -852,6 +869,16 @@ export class MarkerStore {
   
   parsed.secondScreen ??= {};
   if (!Array.isArray(parsed.secondScreen.markerLayerIds)) delete parsed.secondScreen.markerLayerIds;
+  if (!Array.isArray(parsed.secondScreen.markerRevealLayerIds)) {
+    // Migration from the former global visibility setting:
+    // "selected-layers" meant that every selected marker layer was revealed.
+    parsed.secondScreen.markerRevealLayerIds =
+      parsed.secondScreen.markerVisibilityMode === "selected-layers"
+        ? [...(parsed.secondScreen.markerLayerIds ?? [])]
+        : [];
+  }
+  delete parsed.secondScreen.markerVisibilityMode;
+
   if (!Array.isArray(parsed.secondScreen.drawLayerIds)) delete parsed.secondScreen.drawLayerIds;
   if (!Array.isArray(parsed.secondScreen.textLayerIds)) delete parsed.secondScreen.textLayerIds;
   if (typeof parsed.secondScreen.notePath !== "string" || !parsed.secondScreen.notePath.trim()) {
