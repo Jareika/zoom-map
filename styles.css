@@ -123,6 +123,18 @@
   gap: 8px;
 }
 
+.zoommap-dice-frame {
+  padding: 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  background: var(--background-secondary);
+}
+
+.zoommap-dice-frame h4 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
 .zoommap-dice-row {
   display: grid;
   grid-template-columns: 8ch 10ch auto;
@@ -544,6 +556,21 @@ button.zm-btn-sm {
   transform-origin: 50% 50%;
   height: auto; /* keep previous behavior without inline styles */
   pointer-events: none; /* important: prevent OS/Obsidian image context menu */
+}
+
+.zm-color-swap-icon {
+  display: block;
+  flex: 0 0 auto;
+  pointer-events: none;
+  transform-origin: 50% 50%;
+
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  -webkit-mask-size: contain;
 }
 
 /* Text pins are normal markers whose visual is DOM text instead of an image. */
@@ -1424,10 +1451,67 @@ body.is-tablet .zoommap-settings .zm-icon-btn > svg {
 
 .zoommap-text-pin-state-row {
   display: grid;
-  grid-template-columns: minmax(14ch, 20ch) minmax(20ch, 1fr) auto;
+  grid-template-columns:
+    minmax(12ch, 1fr)
+    minmax(14ch, 1fr)
+    minmax(20ch, 1.5fr);
+  grid-template-areas:
+    "name    group   text"
+    "link    tooltip text"
+    "delete  .       text";
   gap: 8px;
   align-items: start;
   margin: 8px 0;
+}
+
+.zoommap-text-pin-state-name {
+  grid-area: name;
+}
+
+.zoommap-text-pin-state-group {
+  grid-area: group;
+}
+
+.zoommap-text-pin-state-text {
+  grid-area: text;
+  min-height: 100%;
+}
+
+.zoommap-text-pin-state-link {
+  grid-area: link;
+}
+
+.zoommap-text-pin-state-tooltip {
+  grid-area: tooltip;
+}
+
+.zoommap-text-pin-state-delete {
+  grid-area: delete;
+  justify-self: start;
+}
+
+.zoommap-text-pin-group-row {
+  display: grid;
+  grid-template-columns: minmax(14ch, 1fr) minmax(14ch, 20ch) 32px auto;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0;
+}
+
+.zoommap-text-pin-group-row input[type="color"] {
+  width: 32px;
+  height: 28px;
+  padding: 0;
+}
+
+.zoommap-text-pin-state-link {
+  min-width: 0;
+}
+
+.zoommap-text-pin-state-link > input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .zoommap-text-pin-state-row textarea {
@@ -1479,8 +1563,14 @@ body.is-tablet .zoommap-settings .zm-icon-btn > svg {
 
 @media (max-width: 640px) {
   .zoommap-collection-text-pin-row,
+  .zoommap-text-pin-group-row {
+    grid-template-columns: 1fr;
+  }
+	
   .zoommap-text-pin-state-row {
     grid-template-columns: 1fr;
+    grid-template-areas:
+      "name" "group" "text" "link" "tooltip" "delete";
   }
 
   .zoommap-text-pin-style-grid {

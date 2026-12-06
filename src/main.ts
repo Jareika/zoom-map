@@ -252,6 +252,7 @@ const DEFAULT_SETTINGS: ZoomMapSettingsExtended = {
   enableGrid: false,
   middleClickOpensLinkInNewTab: false,
 	normalizePinCursors: false,
+	textPinStatesInSubmenu: false,
   enableSecondScreen: false,
   secondScreenFolder: "ZoomMap/SecondScreen",
   openZoomMapNotesInReadingMode: false,
@@ -1561,6 +1562,7 @@ export default class ZoomMapPlugin extends Plugin {
 		this.settings.showImageIconPreviewInSettings ??= false;
 		this.settings.middleClickOpensLinkInNewTab ??= false;
     this.settings.normalizePinCursors ??= false;
+		this.settings.textPinStatesInSubmenu ??= false;
     this.settings.enableSecondScreen ??= false;
     this.settings.secondScreenFolder ??= "ZoomMap/SecondScreen";
 		this.settings.openZoomMapNotesInReadingMode ??= false;

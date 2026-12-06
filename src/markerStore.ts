@@ -196,6 +196,11 @@ export interface DiceRollSpec {
   sides: number;
 }
 
+export interface DicePinFrame {
+  iconKey: string;
+  rolls: DiceRollSpec[];
+}
+
 export interface Marker {
   id: string;
 
@@ -235,6 +240,7 @@ export interface Marker {
   // Swap pins (icon sequence defined via collections)
   swapKey?: string;    // id of a SwapPinPreset in collections
   swapIndex?: number;  // current frame index in that preset
+  swapColor?: string;
   
   // Per-marker override links for swap pins (frameIndex -> link)
   swapLinks?: Record<number, string>;
@@ -245,6 +251,8 @@ export interface Marker {
   
   diceRolls?: DiceRollSpec[];
   diceRender3d?: boolean;
+	diceFrames?: DicePinFrame[];
+	diceIndex?: number;
 	
   textPinKey?: string;
   textPinStateId?: string;

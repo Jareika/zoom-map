@@ -26,7 +26,8 @@ import type {
   DeletedUndoPayload,
   DeletedUndoEntry,
   TextBox,
-  DiceRollSpec
+  DiceRollSpec,
+  DicePinFrame,
 } from "./markerStore";
 import type ZoomMapPlugin from "./main";
 import { MarkerEditorModal } from "./markerEditor";
@@ -35,7 +36,11 @@ import { NoteMarkerStore } from "./inlineStore";
 import { DrawingEditorModal } from "./drawingEditorModal";
 import { ImageFileSuggestModal } from "./iconFileSuggest";
 import { NamePromptModal } from "./namePrompt";
-import { RenameLayerModal, DeleteLayerModal } from "./layerManageModals";
+import {
+  AddMarkerLayersModal,
+  RenameLayerModal,
+  DeleteLayerModal,
+} from "./layerManageModals";
 import { PinSizeEditorModal, type PinSizeEditorRow } from "./pinSizeEditorModal";
 import { ViewEditorModal, type ViewEditorConfig } from "./viewEditorModal";
 import {
@@ -129,12 +134,22 @@ export interface SwapPinPreset {
   defaultHud?: boolean;
   hoverPopover?: boolean;
   layerName?: string;
+  colorize?: boolean;
+  colors?: string[];
 }
 
 export interface TextPinState {
   id: string;
   name: string;
   text: string;
+	group?: string;
+  link?: string;
+  tooltip?: string;
+}
+
+export interface TextPinStateGroup {
+  name: string;
+  color?: string;
 }
 
 export interface TextPinStyle {
@@ -155,6 +170,7 @@ export interface TextPinPreset {
   id: string;
   name: string;
   states: TextPinState[];
+  stateGroups?: TextPinStateGroup[];
   style?: TextPinStyle;
   layerName?: string;
   defaultScaleLikeSticker?: boolean;
@@ -351,6 +367,7 @@ export interface ZoomMapSettings {
   showImageIconPreviewInSettings?: boolean;
   middleClickOpensLinkInNewTab?: boolean;
 	normalizePinCursors?: boolean;
+	textPinStatesInSubmenu?: boolean;
   enableSecondScreen?: boolean;
   enableGrid?: boolean;
   secondScreenFolder?: string;
@@ -384,6 +401,17 @@ const PING_RELATED_BEGIN = "<!-- ZOOMMAP-PING-RELATED:BEGIN -->";
 const PING_RELATED_END = "<!-- ZOOMMAP-PING-RELATED:END -->";
 const PING_TRAVEL_BEGIN = "<!-- ZOOMMAP-PING-TRAVEL:BEGIN -->";
 const PING_TRAVEL_END = "<!-- ZOOMMAP-PING-TRAVEL:END -->";
+
+const DEFAULT_SWAP_COLOR_PALETTE = [
+  "#e05252",
+  "#4d8df7",
+  "#52b788",
+  "#f2c14e",
+  "#a970ff",
+  "#ec6ea5",
+  "#3fc1c9",
+  "#f08a5d",
+];
 
 /* ===== Helpers ===== */
 function clamp(n: number, min: number, max: number): number {
@@ -6371,6 +6399,53 @@ this.viewDragDist = 0;
     }
     return undefined;
   }
+	
+  private getSwapColorPalette(preset: SwapPinPreset): string[] {
+    const configured = (preset.colors ?? [])
+      .map((color) => (color ?? "").trim())
+      .filter(Boolean);
+
+    return configured.length > 0
+      ? [...new Set(configured)]
+      : DEFAULT_SWAP_COLOR_PALETTE;
+  }
+
+  private getNextSwapColor(
+    preset: SwapPinPreset,
+    excludeMarkerId?: string,
+  ): string | undefined {
+    if (!preset.colorize || !this.data) return undefined;
+
+    const palette = this.getSwapColorPalette(preset);
+    if (palette.length === 0) return undefined;
+
+    const used = new Set(
+      this.data.markers
+        .filter(
+          (marker) =>
+            marker.id !== excludeMarkerId &&
+            marker.type === "swap" &&
+            marker.swapKey === preset.id,
+        )
+        .map((marker) => (marker.swapColor ?? "").trim().toLowerCase())
+        .filter(Boolean),
+    );
+
+    const free = palette.find(
+      (color) => !used.has(color.toLowerCase()),
+    );
+
+    if (free) return free;
+
+    const samePresetCount = this.data.markers.filter(
+      (marker) =>
+        marker.id !== excludeMarkerId &&
+        marker.type === "swap" &&
+        marker.swapKey === preset.id,
+    ).length;
+
+    return palette[samePresetCount % palette.length];
+  }
   
   private findPingPresetById(id: string): PingPreset | undefined {
     const cols = this.plugin.settings.baseCollections ?? [];
@@ -6421,6 +6496,49 @@ this.viewDragDist = 0;
     return { preset, state };
   }
 	
+  private getTextPinStateGroupColor(
+    preset: TextPinPreset | undefined,
+    state: TextPinState | undefined,
+  ): string | undefined {
+    const groupName = (state?.group ?? "").trim();
+    if (!groupName || !preset) return undefined;
+
+    const group = (preset.stateGroups ?? []).find(
+      (candidate) => candidate.name.trim() === groupName,
+    );
+
+    const color = (group?.color ?? "").trim();
+    return color || undefined;
+  }
+	
+  private getTextPinStateLink(marker: Marker): string | undefined {
+    const resolved = this.getTextPinStateForMarker(marker);
+    const stateLink = (resolved?.state.link ?? "").trim();
+    return stateLink || undefined;
+  }
+
+  private getTextPinStateTooltip(marker: Marker): string | undefined {
+    const resolved = this.getTextPinStateForMarker(marker);
+    const stateTooltip = (resolved?.state.tooltip ?? "").trim();
+    return stateTooltip || undefined;
+  }
+
+  private getEffectiveMarkerLink(marker: Marker): string | undefined {
+    if (marker.type === "text") {
+      return this.getTextPinStateLink(marker) ?? marker.link;
+    }
+
+    return this.getSwapEffectiveLink(marker);
+  }
+
+  private getEffectiveMarkerTooltip(marker: Marker): string | undefined {
+    if (marker.type === "text") {
+      return this.getTextPinStateTooltip(marker) ?? marker.tooltip;
+    }
+
+    return marker.tooltip;
+  }
+	
   private getNextTextPinLayoutText(
     preset: TextPinPreset | undefined,
     currentStateId?: string,
@@ -6445,6 +6563,94 @@ this.viewDragDist = 0;
     return "";
   }
 	
+  private buildTextPinStateMenuItems(
+    marker: Marker,
+    preset: TextPinPreset,
+    selectedStateId: string,
+  ): ZMMenuItem[] {
+    const states = preset.states ?? [];
+
+    if (states.length === 0) {
+      return [
+        {
+          label: "(No states configured)",
+          action: () => {
+            new Notice(
+              "Add states in the text-pin preset editor.",
+              2500,
+            );
+          },
+        },
+      ];
+    }
+
+    const makeStateItem = (state: TextPinState): ZMMenuItem => ({
+      label: state.name || "(unnamed state)",
+      checked: state.id === selectedStateId,
+      action: (rowEl) => {
+        marker.textPinStateId = state.id;
+        void this.saveDataSoon();
+        this.renderMarkersOnly();
+
+        rowEl.parentElement
+          ?.querySelectorAll<HTMLElement>(".zm-menu__check")
+          .forEach((check) => {
+            check.textContent = "";
+          });
+
+        const check =
+          rowEl.querySelector<HTMLElement>(".zm-menu__check");
+        if (check) check.textContent = "✓";
+      },
+    });
+
+    const hasGroups = states.some(
+      (state) => (state.group ?? "").trim().length > 0,
+    );
+
+    // Preserve the old flat menu when no state uses a section.
+    if (!hasGroups) {
+      return states.map(makeStateItem);
+    }
+
+    const sections: {
+      name: string;
+      states: TextPinState[];
+    }[] = [];
+    const byName = new Map<string, TextPinState[]>();
+
+    for (const state of states) {
+      const name = (state.group ?? "").trim();
+      let section = byName.get(name);
+
+      if (!section) {
+        section = [];
+        byName.set(name, section);
+        sections.push({ name, states: section });
+      }
+
+      section.push(state);
+    }
+
+    const items: ZMMenuItem[] = [];
+
+    for (const section of sections) {
+      if (items.length > 0) {
+        items.push({ type: "separator" });
+      }
+
+      // Empty group = normal states without an extra title.
+      if (section.name) {
+        items.push({ label: section.name });
+        items.push({ type: "separator" });
+      }
+
+      items.push(...section.states.map(makeStateItem));
+    }
+
+    return items;
+  }
+	
   private getNumberPinPresetForMarker(
     marker: Marker,
   ): NumericPinPreset | null {
@@ -6464,6 +6670,20 @@ this.viewDragDist = 0;
       : 0;
 
     let next = Number.isFinite(value) ? value : fallback;
+		
+    const step =
+      Number.isFinite(preset.step) && (preset.step ?? 0) > 0
+        ? (preset.step as number)
+        : 1;
+
+    const origin = Number.isFinite(preset.minValue)
+      ? (preset.minValue as number)
+      : fallback;
+
+    next = origin + Math.round((next - origin) / step) * step;
+
+    // Avoid floating-point artifacts such as 77.00000000000001.
+    next = Math.round(next * 1_000_000) / 1_000_000;
 
     if (
       Number.isFinite(preset.minValue) &&
@@ -6522,13 +6742,6 @@ this.viewDragDist = 0;
         ? preset.step as number
         : 1;
 
-    const deltaBase =
-      event.deltaMode === WheelEvent.DOM_DELTA_LINE
-        ? 1
-        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
-          ? 8
-          : Math.max(1, Math.round(Math.abs(event.deltaY) / 45));
-
     const direction = event.deltaY < 0 ? 1 : -1;
     const speed = event.shiftKey ? 10 : 1;
     const oldValue = this.normalizeNumberPinValue(
@@ -6537,7 +6750,7 @@ this.viewDragDist = 0;
     );
 
     const nextValue = this.normalizeNumberPinValue(
-      oldValue + direction * deltaBase * speed * step,
+      oldValue + direction * speed * step,
       preset,
     );
 
@@ -6642,6 +6855,7 @@ this.viewDragDist = 0;
       y: 0,
       swapKey: preset.id,
       swapIndex: 0,
+			swapColor: this.getNextSwapColor(preset),
     };
 
     if (isHud) {
@@ -6799,12 +7013,52 @@ this.viewDragDist = 0;
     this.renderMarkersOnly();
     new Notice("Number pin added.", 900);
   }
+	
+  private getDiceFrameForMarker(
+    marker: Marker,
+  ): { frame: DicePinFrame; index: number } {
+    const legacy: DicePinFrame = {
+      iconKey:
+        (marker.iconKey ?? "").trim() ||
+        this.plugin.settings.defaultIconKey,
+      rolls: marker.diceRolls ?? [{ count: 1, sides: 20 }],
+    };
+
+    const frames = (marker.diceFrames ?? [])
+      .filter((frame) => !!frame)
+      .map((frame) => ({
+        iconKey:
+          (frame.iconKey ?? "").trim() ||
+          this.plugin.settings.defaultIconKey,
+        rolls:
+          Array.isArray(frame.rolls) && frame.rolls.length
+            ? frame.rolls
+            : [{ count: 1, sides: 20 }],
+      }));
+
+    if (!frames.length) {
+      return { frame: legacy, index: 0 };
+    }
+
+    const rawIndex =
+      typeof marker.diceIndex === "number" ? marker.diceIndex : 0;
+    const index = ((rawIndex % frames.length) + frames.length) % frames.length;
+    return { frame: frames[index], index };
+  }
+
+  private advanceDicePin(marker: Marker): void {
+    const frames = marker.diceFrames ?? [];
+    if (frames.length <= 1) return;
+    const { index } = this.getDiceFrameForMarker(marker);
+    marker.diceIndex = (index + 1) % frames.length;
+  }
   
   private async rollDiceMarker(m: Marker): Promise<void> {
     if (!this.data) return;
     if (m.type !== "dice") return;
 
-    const rolls = m.diceRolls ?? [{ count: 1, sides: 20 }];
+    const { frame } = this.getDiceFrameForMarker(m);
+    const rolls = frame.rolls;
     const formula = diceRollsToFormula(rolls);
     const want3d = !!m.diceRender3d;
 
@@ -6851,8 +7105,10 @@ this.viewDragDist = 0;
       this.app,
       this.plugin,
       {
-        iconKey,
-        rolls: [{ count: 1, sides: 20 }],
+        frames: [{
+          iconKey,
+          rolls: [{ count: 1, sides: 20 }],
+        }],
         render3d: false,
         scaleLikeSticker: !!this.plugin.settings.defaultScaleLikeSticker,
         placeAsHudPin: false,
@@ -6867,11 +7123,11 @@ this.viewDragDist = 0;
           x: nx,
           y: ny,
           layer: layerId,
-          iconKey: res.value.iconKey,
-          diceRolls: res.value.rolls,
+          diceFrames: res.value.frames,
+          diceIndex: 0,
           diceRender3d: res.value.render3d ? true : undefined,
-		  scaleLikeSticker: res.value.scaleLikeSticker ? true : undefined,
-          tooltip: diceRollsToFormula(res.value.rolls),
+					scaleLikeSticker: res.value.scaleLikeSticker ? true : undefined,
+          tooltip: diceRollsToFormula(res.value.frames[0]?.rolls ?? []),
         };
 		
         if (res.value.placeAsHudPin && typeof vx === "number" && typeof vy === "number") {
@@ -6889,6 +7145,7 @@ this.viewDragDist = 0;
         this.renderMarkersOnly();
         new Notice("Dice pin added.", 900);
       },
+      undefined,
     ).open();
   }
   
@@ -7988,6 +8245,56 @@ private onContextMenuViewport(e: MouseEvent): void {
           { type: "separator" },
           { label: "Bind layer to base", children: bindLayerSubmenus },
           { type: "separator" },
+          {
+            label: "Add marker layer…",
+            action: () => {
+              this.closeMenu();
+
+              new AddMarkerLayersModal(this.app, (names) => {
+                if (!this.data || names.length === 0) return;
+
+                const existingNames = new Set(
+                  this.data.layers.map((layer) =>
+                    (layer.name ?? "").trim().toLocaleLowerCase(),
+                  ),
+                );
+
+                let added = 0;
+
+                for (const name of names) {
+                  const normalized = name.toLocaleLowerCase();
+                  if (!normalized || existingNames.has(normalized)) continue;
+
+                  this.data.layers.push({
+                    id: generateId("layer"),
+                    name,
+                    visible: true,
+                    locked: false,
+                  });
+
+                  existingNames.add(normalized);
+                  added += 1;
+                }
+
+                if (added === 0) {
+                  new Notice(
+                    "No new marker layers added. Names may already exist.",
+                    2500,
+                  );
+                  return;
+                }
+
+                void this.saveDataSoon();
+                this.renderMarkersOnly();
+                new Notice(
+                  added === 1
+                    ? "Marker layer added."
+                    : `${added} marker layers added.`,
+                  1500,
+                );
+              }).open();
+            },
+          },
           {
             label: "Rename layer…",
             children: this.data.layers.map((l) => ({
@@ -9158,6 +9465,13 @@ if (this.plugin.settings.enableTextLayers && this.data) {
       delete pasted.hudModeY;
       delete pasted.hudLastWidth;
       delete pasted.hudLastHeight;
+    }
+		
+    if (pasted.type === "swap" && pasted.swapKey) {
+      const preset = this.findSwapPresetById(pasted.swapKey);
+      if (preset?.colorize) {
+        pasted.swapColor = this.getNextSwapColor(preset);
+      }
     }
 
     this.data.markers.push(pasted);
@@ -10337,7 +10651,7 @@ if (this.plugin.settings.enableTextLayers && this.data) {
         baseYamlFallback,
         relatedBody,
         travelBody,
-		tooltipBody,
+				tooltipBody,
         includeBases,
         includeTooltips,
         includeRelated,
@@ -10389,6 +10703,15 @@ if (this.plugin.settings.enableTextLayers && this.data) {
             const k = (fr?.iconKey ?? "").trim();
             if (k) usedKeys.add(k);
           }
+        }
+        if (m.iconKey) usedKeys.add(m.iconKey);
+        continue;
+      }
+			
+      if (m.type === "dice") {
+        for (const frame of m.diceFrames ?? []) {
+          const key = (frame.iconKey ?? "").trim();
+          if (key) usedKeys.add(key);
         }
         if (m.iconKey) usedKeys.add(m.iconKey);
         continue;
@@ -11868,13 +12191,20 @@ if (this.plugin.settings.enableTextLayers && this.data) {
       .sort((a, b) => rank(a) - rank(b));
 	  
     const applyIconStyles = (
-      imgEl: HTMLImageElement,
+      iconEl: HTMLElement,
       info: ReturnType<MapInstance["getIconInfo"]>,
     ) => {
-      if (info.rotationDeg) imgEl.style.transform = `rotate(${info.rotationDeg}deg)`;
-      else imgEl.style.removeProperty("transform");
-      if (info.shadowFilter) imgEl.style.filter = info.shadowFilter;
-      else imgEl.style.removeProperty("filter");
+      if (info.rotationDeg) {
+        iconEl.style.transform = `rotate(${info.rotationDeg}deg)`;
+      } else {
+        iconEl.style.removeProperty("transform");
+      }
+
+      if (info.shadowFilter) {
+        iconEl.style.filter = info.shadowFilter;
+      } else {
+        iconEl.style.removeProperty("filter");
+      }
     };
 
     const vpRect = this.viewportEl.getBoundingClientRect();
@@ -11998,7 +12328,9 @@ if (this.plugin.settings.enableTextLayers && this.data) {
             : 14
         }px`;
         textPin.style.color =
-          (style.color ?? "").trim() || "var(--text-normal)";
+          this.getTextPinStateGroupColor(textPreset, state) ??
+          (style.color ?? "").trim() ??
+          "var(--text-normal)";
         textPin.style.fontWeight =
           (style.fontWeight ?? "").trim() || "400";
         textPin.style.fontStyle = style.italic ? "italic" : "normal";
@@ -12042,15 +12374,29 @@ if (this.plugin.settings.enableTextLayers && this.data) {
         icon.draggable = false;
         anch.appendChild(icon);
       } else {
-        let icon: HTMLImageElement;
+        let icon: HTMLElement;
 				const scaleLike = isScaleLikeSticker(m);
 
         let effectiveKey = m.iconKey;
+				let colorizedSwap = false;
+
+        if (m.type === "dice") {
+          effectiveKey = this.getDiceFrameForMarker(m).frame.iconKey;
+        }
+
         if (m.type === "swap") {
           const frame = this.getSwapFrameForMarker(m);
           if (frame?.iconKey) {
             effectiveKey = frame.iconKey;
           }
+
+          const preset = m.swapKey
+            ? this.findSwapPresetById(m.swapKey)
+            : undefined;
+
+          colorizedSwap =
+            preset?.colorize === true &&
+            !!(m.swapColor ?? "").trim();
         }
 
         const info = this.getIconInfo(effectiveKey, m.sizeOverride);
@@ -12060,52 +12406,56 @@ if (this.plugin.settings.enableTextLayers && this.data) {
         if (markerColor && isSvgDataUrl(imgUrl)) {
           imgUrl = this.getTintedSvgDataUrl(imgUrl, markerColor);
         }
+				
+        const appendVisual = (parent: HTMLElement): HTMLElement => {
+          if (colorizedSwap) {
+            const colorIcon = parent.createDiv({
+              cls: "zm-marker-icon zm-color-swap-icon",
+            });
+
+            const color = (m.swapColor ?? "").trim();
+            const cssUrl = `url(${JSON.stringify(imgUrl)})`;
+
+            colorIcon.style.width = `${info.size}px`;
+            colorIcon.style.height = `${info.size}px`;
+            colorIcon.style.backgroundColor = color;
+            colorIcon.style.setProperty("mask-image", cssUrl);
+            colorIcon.style.setProperty("-webkit-mask-image", cssUrl);
+            colorIcon.style.setProperty("mask-repeat", "no-repeat");
+            colorIcon.style.setProperty("-webkit-mask-repeat", "no-repeat");
+            colorIcon.style.setProperty("mask-position", "center");
+            colorIcon.style.setProperty("-webkit-mask-position", "center");
+            colorIcon.style.setProperty("mask-size", "contain");
+            colorIcon.style.setProperty("-webkit-mask-size", "contain");
+
+            applyIconStyles(colorIcon, info);
+            return colorIcon;
+          }
+
+          const image = parent.createEl("img", {
+            cls: "zm-marker-icon",
+          });
+          image.src = imgUrl;
+          image.style.width = `${info.size}px`;
+          image.draggable = false;
+          applyIconStyles(image, info);
+          return image;
+        };
 
         if (isHud) {
           const anch = host.createDiv({ cls: "zm-marker-anchor" });
-          anch.style.transform = `translate(${-info.anchorX}px, ${-info.anchorY}px)`;
-          icon = anch.createEl("img", { cls: "zm-marker-icon" });
-          icon.src = imgUrl;
-          icon.style.width = `${info.size}px`;
-          icon.draggable = false;
-		  applyIconStyles(icon, info);
-		  
-		  if (info.rotationDeg) {
-		    icon.style.transform = `rotate(${info.rotationDeg}deg)`;
-		  }
-		  
-          anch.appendChild(icon);
+          icon = appendVisual(anch);
         } else if (scaleLike) {
           const anch = host.createDiv({ cls: "zm-marker-anchor" });
           anch.style.transform = `translate(${-info.anchorX}px, ${-info.anchorY}px)`;
-          icon = anch.createEl("img", { cls: "zm-marker-icon" });
-          icon.src = imgUrl;
-          icon.style.width = `${info.size}px`;
-          icon.draggable = false;
-		  applyIconStyles(icon, info);
-		  
-		  if (info.rotationDeg) {
-		    icon.style.transform = `rotate(${info.rotationDeg}deg)`;
-		  }
-		  
-          anch.appendChild(icon);
+          icon = appendVisual(anch);
         } else {
           const inv = host.createDiv({ cls: "zm-marker-inv" });
           const invScale = this.cfg.responsive ? 1 : 1 / s;
           inv.style.transform = `scale(${invScale})`;
           const anch = inv.createDiv({ cls: "zm-marker-anchor" });
           anch.style.transform = `translate(${-info.anchorX}px, ${-info.anchorY}px)`;
-          icon = anch.createEl("img", { cls: "zm-marker-icon" });
-          icon.src = imgUrl;
-          icon.style.width = `${info.size}px`;
-          icon.draggable = false;
-		  applyIconStyles(icon, info);
-		  
-		  if (info.rotationDeg) {
-		    icon.style.transform = `rotate(${info.rotationDeg}deg)`;
-		  }
-		  
-          anch.appendChild(icon);
+          icon = appendVisual(anch);
         }
       }
 	  
@@ -12389,6 +12739,7 @@ if (this.plugin.settings.enableTextLayers && this.data) {
                 );
               },
             },
+						this.buildMoveToMarkerLayerMenuItem(m),
             {
               label: "Delete switch pin",
               action: () => {
@@ -12403,6 +12754,13 @@ if (this.plugin.settings.enableTextLayers && this.data) {
         }
 		
         if (m.type === "dice") {
+          if (!ev.altKey) {
+            this.advanceDicePin(m);
+            void this.saveDataSoon();
+            this.renderMarkersOnly();
+            return;
+          }
+
           const items: ZMMenuItem[] = this.applyPlayerRevealItems([
             ...this.buildCopyMarkerMenuItems(m),
             {
@@ -12422,8 +12780,7 @@ if (this.plugin.settings.enableTextLayers && this.data) {
                   this.app,
                   this.plugin,
                   {
-                    iconKey: (m.iconKey ?? this.plugin.settings.defaultIconKey).trim(),
-                    rolls: m.diceRolls ?? [{ count: 1, sides: 20 }],
+                    frames: m.diceFrames ?? [],
                     scaleLikeSticker: !!m.scaleLikeSticker,
                     placeAsHudPin: m.anchorSpace === "viewport",
                     render3d: !!m.diceRender3d,
@@ -12433,8 +12790,17 @@ if (this.plugin.settings.enableTextLayers && this.data) {
                     if (res.action !== "save") return;
 
                     m.type = "dice";
-                    m.iconKey = res.value.iconKey;
-                    m.diceRolls = res.value.rolls;
+                    const oldFormula = diceRollsToFormula(
+                      this.getDiceFrameForMarker(m).frame.rolls,
+                    );
+                    m.diceFrames = res.value.frames;
+                    m.diceIndex = Math.min(
+                      m.diceIndex ?? 0,
+                      Math.max(0, res.value.frames.length - 1),
+                    );
+                    delete m.diceRolls;
+                    delete m.iconKey;
+
                     if (res.value.render3d) m.diceRender3d = true;
                     else delete m.diceRender3d;
 
@@ -12472,16 +12838,25 @@ if (this.plugin.settings.enableTextLayers && this.data) {
                       delete m.hudLastHeight;
                     }
 
-                    if (!m.tooltip || m.tooltip.trim() === diceRollsToFormula(m.diceRolls ?? [])) {
-                      m.tooltip = diceRollsToFormula(res.value.rolls);
+                    if (!m.tooltip || m.tooltip.trim() === oldFormula) {
+                      m.tooltip = diceRollsToFormula(
+                        this.getDiceFrameForMarker(m).frame.rolls,
+                      );
                     }
 
                     void this.saveDataSoon();
                     this.renderMarkersOnly();
                   },
+                  {
+                    iconKey: (
+                      m.iconKey ?? this.plugin.settings.defaultIconKey
+                    ).trim(),
+                    rolls: m.diceRolls ?? [{ count: 1, sides: 20 }],
+                  },
                 ).open();
               },
             },
+						this.buildMoveToMarkerLayerMenuItem(m),
             {
               label: "Delete dice pin",
               action: () => {
@@ -12496,9 +12871,6 @@ if (this.plugin.settings.enableTextLayers && this.data) {
         }
 				
         if (m.type === "text") {
-          const mapData = this.data;
-          if (!mapData) return;
-
           const preset = m.textPinKey
             ? this.findTextPinPresetById(m.textPinKey)
             : undefined;
@@ -12510,67 +12882,21 @@ if (this.plugin.settings.enableTextLayers && this.data) {
 
           const selectedStateId =
             this.getTextPinStateForMarker(m)?.state.id ?? "";
-
-          const stateItems: ZMMenuItem[] = (preset.states ?? []).length
-            ? (preset.states ?? []).map((state) => ({
-                label: state.name || "(unnamed state)",
-                checked: state.id === selectedStateId,
-                action: (rowEl) => {
-                  m.textPinStateId = state.id;
-                  void this.saveDataSoon();
-                  this.renderMarkersOnly();
-
-                  rowEl.parentElement
-                    ?.querySelectorAll<HTMLElement>(".zm-menu__check")
-                    .forEach((check) => {
-                      check.textContent = "";
-                    });
-
-                  const check =
-                    rowEl.querySelector<HTMLElement>(".zm-menu__check");
-                  if (check) check.textContent = "✓";
-                },
-              }))
-            : [
-                {
-                  label: "(No states configured)",
-                  action: () => {
-                    new Notice(
-                      "Add states in the text-pin preset editor.",
-                      2500,
-                    );
-                  },
-                },
-              ];
-							
-          const markerLayers = mapData.layers;
-          const markerLayerItems: ZMMenuItem[] = markerLayers.map(
-            (layer) => ({
-              label: layer.name || "(unnamed layer)",
-              checked: m.layer === layer.id,
-              action: (rowEl) => {
-                if (this.isLayerLocked(layer.id)) {
-                  new Notice("This marker layer is locked.", 1500);
-                  return;
-                }
-
-                m.layer = layer.id;
-                void this.saveDataSoon();
-                this.renderMarkersOnly();
-
-                rowEl.parentElement
-                  ?.querySelectorAll<HTMLElement>(".zm-menu__check")
-                  .forEach((check) => {
-                    check.textContent = "";
-                  });
-
-                const check =
-                  rowEl.querySelector<HTMLElement>(".zm-menu__check");
-                if (check) check.textContent = "✓";
-              },
-            }),
+						
+          const showStateSubmenu =
+            this.plugin.settings.textPinStatesInSubmenu === true || ev.altKey;
+						
+          const stateItems = this.buildTextPinStateMenuItems(
+            m,
+            preset,
+            selectedStateId,
           );
-
+							
+          if (!showStateSubmenu) {
+            this.openMenuAt(ev.clientX, ev.clientY, stateItems);
+            return;
+          }
+							
           const items: ZMMenuItem[] = this.applyPlayerRevealItems(
             [
               ...this.buildCopyMarkerMenuItems(m),
@@ -12578,10 +12904,7 @@ if (this.plugin.settings.enableTextLayers && this.data) {
                 label: "Select state",
                 children: stateItems,
               },
-              {
-                label: "Move to marker layer",
-                children: markerLayerItems,
-              },
+              this.buildMoveToMarkerLayerMenuItem(m),
               {
                 label: "Edit text-pin preset…",
                 action: () => {
@@ -12593,6 +12916,7 @@ if (this.plugin.settings.enableTextLayers && this.data) {
                     (updated) => {
                       preset.name = updated.name;
                       preset.states = updated.states;
+											preset.stateGroups = updated.stateGroups;
                       preset.style = updated.style;
                       preset.layerName = updated.layerName;
                       preset.defaultHud = updated.defaultHud;
@@ -12660,6 +12984,7 @@ if (this.plugin.settings.enableTextLayers && this.data) {
                 ).open();
               },
             },
+						this.buildMoveToMarkerLayerMenuItem(m),
             {
               label: "Delete number pin",
               action: () => {
@@ -12719,6 +13044,54 @@ if (this.plugin.settings.enableTextLayers && this.data) {
 
           const items: ZMMenuItem[] = this.applyPlayerRevealItems([
             ...this.buildCopyMarkerMenuItems(m),
+            ...(preset.colorize
+              ? [
+                  {
+                    label: "Pin color",
+                    children: [
+                      ...this.getSwapColorPalette(preset).map((color) => ({
+                        label: color,
+                        checked:
+                          (m.swapColor ?? "").trim().toLowerCase() ===
+                          color.toLowerCase(),
+                        action: (rowEl: HTMLDivElement) => {
+                          m.swapColor = color;
+                          void this.saveDataSoon();
+                          this.renderMarkersOnly();
+
+                          rowEl.parentElement
+                            ?.querySelectorAll<HTMLElement>(
+                              ".zm-menu__check",
+                            )
+                            .forEach((check) => {
+                              check.textContent = "";
+                            });
+
+                          const check =
+                            rowEl.querySelector<HTMLElement>(
+                              ".zm-menu__check",
+                            );
+                          if (check) check.textContent = "✓";
+                        },
+                      })),
+                      { type: "separator" as const },
+                      {
+                        label: "Assign next free color",
+                        action: () => {
+                          m.swapColor = this.getNextSwapColor(
+                            preset,
+                            m.id,
+                          );
+                          void this.saveDataSoon();
+                          this.renderMarkersOnly();
+                          this.closeMenu();
+                        },
+                      },
+                    ],
+                  } as ZMMenuItem,
+                ]
+              : []),
+						this.buildMoveToMarkerLayerMenuItem(m),
             {
               label: "Edit swap pin links… ",
               action: () => {
@@ -12771,7 +13144,9 @@ if (this.plugin.settings.enableTextLayers && this.data) {
                     preset.defaultScaleLikeSticker =
                       updated.defaultScaleLikeSticker;
                     preset.hoverPopover = updated.hoverPopover;
-					preset.layerName = updated.layerName;
+                    preset.layerName = updated.layerName;
+                    preset.colorize = updated.colorize;
+                    preset.colors = updated.colors;
                     void this.plugin.saveSettings();
                     this.renderMarkersOnly();
                   },
@@ -12842,7 +13217,7 @@ if (this.plugin.settings.enableTextLayers && this.data) {
           });
         }
 
-		this.openMenuAt(ev.clientX, ev.clientY, items);
+			this.openMenuAt(ev.clientX, ev.clientY, items);
 
       });
       }
@@ -12890,26 +13265,53 @@ if (this.plugin.settings.enableTextLayers && this.data) {
       ...items,
     ];
   }
+	
+  private buildMoveToMarkerLayerMenuItem(m: Marker): ZMMenuItem {
+    return {
+      label: "Move to marker layer",
+      children: (this.data?.layers ?? []).map((layer) => ({
+        label: layer.name || "(unnamed layer)",
+        checked: m.layer === layer.id,
+        action: (rowEl: HTMLDivElement) => {
+          if (this.isLayerLocked(layer.id)) {
+            new Notice("This marker layer is locked.", 1500);
+            return;
+          }
+
+          m.layer = layer.id;
+          void this.saveDataSoon();
+          this.renderMarkersOnly();
+
+          rowEl.parentElement
+            ?.querySelectorAll<HTMLElement>(".zm-menu__check")
+            .forEach((check) => {
+              check.textContent = "";
+            });
+
+          const check =
+            rowEl.querySelector<HTMLElement>(".zm-menu__check");
+          if (check) check.textContent = "✓";
+        },
+      })),
+    };
+  }
 
   private onMarkerEnter(ev: MouseEvent, m: Marker, hostEl: HTMLElement): void {
-    if (m.type === "sticker") return;
+    if (m.type === "sticker" || m.type === "dice") return;
 	  if (this.measuring || this.calibrating) return;
 
-    let link: string | undefined;
+    let link = this.getEffectiveMarkerLink(m);
+    let tooltip = this.getEffectiveMarkerTooltip(m);
     let hoverOverride = false;
 
     if (m.type === "swap") {
-	  link = this.getSwapEffectiveLink(m);
-
       if (m.swapKey) {
         const preset = this.findSwapPresetById(m.swapKey);
         hoverOverride = !!preset?.hoverPopover;
       }
-    } else {
-      link = m.link;
     }
 
-    const hasTooltipText = !!m.tooltip && m.tooltip.trim().length > 0;
+    const hasTooltipText = !!tooltip && tooltip.trim().length > 0;
     const wantLinkNameTooltip =
       !!this.plugin.settings.showLinkFileNameInTooltip && !!link;
     const wantInternalTooltip =
@@ -12944,13 +13346,15 @@ if (this.plugin.settings.enableTextLayers && this.data) {
 
       if (wantInternalTooltip) {
         const title = wantLinkNameTooltip ? this.getLinkDisplayName(link) : undefined;
-        this.showInternalTooltip(ev, m, { title });
+        this.showInternalTooltip(ev, m, {
+          text: tooltip,
+        });
       }
       return;
     }
 
     if (wantInternalTooltip) {
-      this.showInternalTooltip(ev, m);
+      this.showInternalTooltip(ev, m, { text: tooltip });
     }
   }
 
@@ -12990,10 +13394,14 @@ if (this.plugin.settings.enableTextLayers && this.data) {
     return basename(target);
   }
 
-  private showInternalTooltip(ev: MouseEvent, m: Marker, opts?: { title?: string }): void {
+  private showInternalTooltip(
+    ev: MouseEvent,
+    m: Marker,
+    opts?: { title?: string; text?: string },
+  ): void {
     if (!this.ready) return;
 
-    const text = (m.tooltip ?? "").trim();
+    const text = (opts?.text ?? m.tooltip ?? "").trim();
     const title = (opts?.title ?? "").trim();
     if (!text && !title) return;
 
@@ -13232,7 +13640,7 @@ if (this.plugin.settings.enableTextLayers && this.data) {
   }
   
   private openMarkerLink(m: Marker, opts?: { newTab?: boolean }): void {
-    const link = this.getSwapEffectiveLink(m)?.trim();
+    const link = this.getEffectiveMarkerLink(m)?.trim();
     if (!link) return;
     if (opts?.newTab) {
       this.openLinkInNewTab(link);

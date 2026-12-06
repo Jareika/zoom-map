@@ -1,11 +1,10 @@
 import { Modal, Setting } from "obsidian";
 import type { App } from "obsidian";
 import type ZoomMapPlugin from "./main";
-import type { DiceRollSpec } from "./markerStore";
+import type { DicePinFrame, DiceRollSpec } from "./markerStore";
 
 export type DicePinModalValue = {
-  iconKey: string;
-  rolls: DiceRollSpec[];
+  frames: DicePinFrame[];
   render3d: boolean;
   scaleLikeSticker: boolean;
   placeAsHudPin: boolean;
@@ -24,6 +23,27 @@ function clampInt(n: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
 }
 
+function normalizeRolls(value: DiceRollSpec[] | undefined): DiceRollSpec[] {
+  const rolls = (value ?? [])
+    .map((roll) => ({
+      count: clampInt(Number(roll.count ?? 1), 1, 999),
+      sides: clampInt(Number(roll.sides ?? 20), 2, 1000),
+    }))
+    .filter((roll) => roll.count > 0 && roll.sides > 0);
+
+  return rolls.length ? rolls : [{ count: 1, sides: 20 }];
+}
+
+function cloneFrame(
+  frame: Partial<DicePinFrame>,
+  fallbackIconKey: string,
+): DicePinFrame {
+  return {
+    iconKey: (frame.iconKey ?? "").trim() || fallbackIconKey,
+    rolls: normalizeRolls(frame.rolls),
+  };
+}
+
 function toFormula(rolls: DiceRollSpec[]): string {
   const parts = (rolls ?? [])
     .filter((r) => r && Number.isFinite(r.count) && Number.isFinite(r.sides) && r.count > 0 && r.sides > 0)
@@ -35,31 +55,35 @@ export class DicePinModal extends Modal {
   private plugin: ZoomMapPlugin;
   private value: DicePinModalValue;
   private onDone: DoneCb;
+	private readonly defaultIconKey: string;
 
   constructor(
     app: App,
     plugin: ZoomMapPlugin,
     initial: Partial<DicePinModalValue>,
     onDone: DoneCb,
+		legacy?: { iconKey?: string; rolls?: DiceRollSpec[] },
   ) {
     super(app);
     this.plugin = plugin;
     this.onDone = onDone;
 
     const icons = this.plugin.settings.icons ?? [];
-    const defaultIconKey = (initial.iconKey ?? "").trim() || this.plugin.settings.defaultIconKey || (icons[0]?.key ?? "pinRed");
+    this.defaultIconKey =
+      (legacy?.iconKey ?? "").trim() ||
+      this.plugin.settings.defaultIconKey ||
+      (icons[0]?.key ?? "pinRed");
+    const fallbackIconKey = this.defaultIconKey;
 
-    const rollsRaw = Array.isArray(initial.rolls) ? initial.rolls : [{ count: 1, sides: 20 }];
-    const rolls = rollsRaw
-      .map((r) => ({
-        count: clampInt(Number(r.count ?? 1), 1, 999),
-        sides: clampInt(Number(r.sides ?? 20), 2, 1000),
-      }))
-      .filter((r) => r.count > 0 && r.sides > 0);
+    const rawFrames = Array.isArray(initial.frames) && initial.frames.length
+      ? initial.frames
+      : [{
+          iconKey: fallbackIconKey,
+          rolls: legacy?.rolls ?? [{ count: 1, sides: 20 }],
+        }];
 
     this.value = {
-      iconKey: defaultIconKey,
-      rolls: rolls.length ? rolls : [{ count: 1, sides: 20 }],
+      frames: rawFrames.map((frame) => cloneFrame(frame, fallbackIconKey)),
       render3d: !!initial.render3d,
       scaleLikeSticker: !!initial.scaleLikeSticker,
       placeAsHudPin: !!initial.placeAsHudPin,
@@ -70,19 +94,7 @@ export class DicePinModal extends Modal {
     const { contentEl } = this;
     contentEl.empty();
     contentEl.createEl("h2", { text: "Dice pin" });
-
-    new Setting(contentEl)
-      .setName("Icon")
-      .addDropdown((d) => {
-        const sorted = [...(this.plugin.settings.icons ?? [])]
-          .map((i) => i?.key ?? "")
-          .filter((k) => k.trim().length > 0)
-          .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base", numeric: true }));
-
-        for (const key of sorted) d.addOption(key, key);
-        d.setValue(this.value.iconKey);
-        d.onChange((v) => (this.value.iconKey = v));
-      });
+		const defaultIconKey = this.defaultIconKey;
 
     new Setting(contentEl)
       .setName("Graphical roll (3d)")
@@ -110,60 +122,132 @@ export class DicePinModal extends Modal {
 
     const formulaRow = new Setting(contentEl).setName("Formula");
     const formulaEl = formulaRow.controlEl.createEl("code");
-    formulaEl.setText(toFormula(this.value.rolls));
-
-    contentEl.createEl("h3", { text: "Dice" });
-    const list = contentEl.createDiv({ cls: "zoommap-dice-list" });
+    contentEl.createEl("h3", { text: "Dice frames" });
+    const framesWrap = contentEl.createDiv({
+      cls: "zoommap-dice-list",
+    });
 
     const render = () => {
-      list.empty();
+      framesWrap.empty();
 
-      for (let i = 0; i < this.value.rolls.length; i += 1) {
-        const r = this.value.rolls[i];
-        const row = list.createDiv({ cls: "zoommap-dice-row" });
+      formulaEl.setText(
+        this.value.frames
+          .map((frame, index) => `#${index + 1}: ${toFormula(frame.rolls)}`)
+          .join("  •  "),
+      );
 
-        const countEl = row.createEl("input", { type: "number" });
-        countEl.value = String(r.count ?? 1);
-        countEl.min = "1";
-        countEl.max = "999";
-        countEl.oninput = () => {
-          const n = Number(countEl.value);
-          r.count = clampInt(Number.isFinite(n) ? n : 1, 1, 999);
-          countEl.value = String(r.count);
-          formulaEl.setText(toFormula(this.value.rolls));
+      for (let frameIndex = 0; frameIndex < this.value.frames.length; frameIndex += 1) {
+        const frame = this.value.frames[frameIndex];
+        const block = framesWrap.createDiv({
+          cls: "zoommap-dice-frame",
+        });
+
+        block.createEl("h4", {
+          text: `Dice frame ${frameIndex + 1}`,
+        });
+
+        new Setting(block)
+          .setName("Icon")
+          .addDropdown((d) => {
+            const sorted = [...(this.plugin.settings.icons ?? [])]
+              .map((icon) => icon?.key ?? "")
+              .filter((key) => key.trim().length > 0)
+              .sort((a, b) =>
+                a.localeCompare(b, undefined, {
+                  sensitivity: "base",
+                  numeric: true,
+                }),
+              );
+
+            for (const key of sorted) d.addOption(key, key);
+            d.setValue(frame.iconKey);
+            d.onChange((value) => {
+              frame.iconKey = value;
+            });
+          });
+
+        const diceList = block.createDiv({
+          cls: "zoommap-dice-list",
+        });
+
+        const renderDice = () => {
+          diceList.empty();
+
+          for (let rollIndex = 0; rollIndex < frame.rolls.length; rollIndex += 1) {
+            const roll = frame.rolls[rollIndex];
+            const row = diceList.createDiv({
+              cls: "zoommap-dice-row",
+            });
+
+            const countEl = row.createEl("input", { type: "number" });
+            countEl.value = String(roll.count);
+            countEl.min = "1";
+            countEl.max = "999";
+            countEl.oninput = () => {
+              roll.count = clampInt(Number(countEl.value), 1, 999);
+              countEl.value = String(roll.count);
+              render();
+            };
+
+            const sidesEl = row.createEl("select");
+            for (const sides of DEFAULT_DICE_SIDES) {
+              const option = sidesEl.createEl("option", {
+                text: `d${sides}`,
+              });
+              option.value = String(sides);
+            }
+
+            if (!Array.from(sidesEl.options).some((option) => Number(option.value) === roll.sides)) {
+              const option = sidesEl.createEl("option", {
+                text: `d${roll.sides}`,
+              });
+              option.value = String(roll.sides);
+            }
+
+            sidesEl.value = String(roll.sides);
+            sidesEl.onchange = () => {
+              roll.sides = clampInt(Number(sidesEl.value), 2, 1000);
+              render();
+            };
+
+            const deleteRoll = row.createEl("button", { text: "Delete" });
+            deleteRoll.onclick = () => {
+              frame.rolls.splice(rollIndex, 1);
+              if (!frame.rolls.length) {
+                frame.rolls.push({ count: 1, sides: 20 });
+              }
+              render();
+            };
+          }
+
+          const addDie = diceList.createEl("button", { text: "Add die" });
+          addDie.onclick = () => {
+            frame.rolls.push({ count: 1, sides: 20 });
+            render();
+          };
         };
 
-        const sidesEl = row.createEl("select");
-        for (const s of DEFAULT_DICE_SIDES) {
-          const opt = sidesEl.createEl("option", { text: `d${s}` });
-          opt.value = String(s);
-        }
+        renderDice();
 
-        const hasCurrent = Array.from(sidesEl.options).some((o) => Number(o.value) === r.sides);
-        if (!hasCurrent) {
-          const opt = sidesEl.createEl("option", { text: `d${r.sides}` });
-          opt.value = String(r.sides);
-        }
-
-        sidesEl.value = String(r.sides);
-        sidesEl.onchange = () => {
-          r.sides = clampInt(Number(sidesEl.value), 2, 1000);
-          formulaEl.setText(toFormula(this.value.rolls));
-        };
-
-        const del = row.createEl("button", { text: "Delete" });
-        del.onclick = () => {
-          this.value.rolls.splice(i, 1);
-          if (this.value.rolls.length === 0) this.value.rolls.push({ count: 1, sides: 20 });
-          formulaEl.setText(toFormula(this.value.rolls));
+        const deleteFrame = block.createEl("button", {
+          text: "Delete dice frame",
+        });
+        deleteFrame.onclick = () => {
+          if (this.value.frames.length <= 1) return;
+          this.value.frames.splice(frameIndex, 1);
           render();
         };
       }
 
-      const add = list.createEl("button", { text: "Add die" });
+      const add = framesWrap.createEl("button", {
+        text: "Add dice frame",
+      });
       add.onclick = () => {
-        this.value.rolls.push({ count: 1, sides: 20 });
-        formulaEl.setText(toFormula(this.value.rolls));
+        const firstFrame = this.value.frames[0];
+        this.value.frames.push({
+          iconKey: firstFrame?.iconKey ?? defaultIconKey,
+          rolls: [{ count: 1, sides: 20 }],
+        });
         render();
       };
     };
@@ -175,21 +259,17 @@ export class DicePinModal extends Modal {
     const cancel = footer.createEl("button", { text: "Cancel" });
 
     save.onclick = () => {
-      const cleaned = (this.value.rolls ?? [])
-        .map((r) => ({
-          count: clampInt(Number(r.count ?? 1), 1, 999),
-          sides: clampInt(Number(r.sides ?? 20), 2, 1000),
-        }))
-        .filter((r) => r.count > 0 && r.sides > 0);
-
-      if (!cleaned.length) cleaned.push({ count: 1, sides: 20 });
+      const frames = this.value.frames.map((frame) =>
+        cloneFrame(frame, defaultIconKey),
+      );
 
       this.close();
       this.onDone({
         action: "save",
         value: {
-          iconKey: (this.value.iconKey ?? "").trim(),
-          rolls: cleaned,
+          frames: frames.length
+            ? frames
+            : [{ iconKey: defaultIconKey, rolls: [{ count: 1, sides: 20 }] }],
           render3d: !!this.value.render3d,
           scaleLikeSticker: !!this.value.scaleLikeSticker,
           placeAsHudPin: !!this.value.placeAsHudPin,

@@ -11,6 +11,7 @@ import type {
   PingPreset,
   TextPinPreset,
   TextPinState,
+	TextPinStateGroup,
   TextPinStyle,
 	NumericPinPreset,
 } from "./map";
@@ -444,6 +445,7 @@ export class CollectionEditorModal extends Modal {
         const preset: TextPinPreset = {
           id: `text-${Math.random().toString(36).slice(2, 8)}`,
           name: `Text pin ${presets.length + 1}`,
+					stateGroups: [],
           states: [
             {
               id: `state-${Math.random().toString(36).slice(2, 8)}`,
@@ -625,7 +627,9 @@ export class CollectionEditorModal extends Modal {
         preset.defaultHud = updated.defaultHud;
         preset.defaultScaleLikeSticker = updated.defaultScaleLikeSticker;
         preset.hoverPopover = updated.hoverPopover;
-		preset.layerName = updated.layerName;
+        preset.layerName = updated.layerName;
+        preset.colorize = updated.colorize;
+        preset.colors = updated.colors;
       },
     );
     modal.open();
@@ -638,6 +642,7 @@ export class CollectionEditorModal extends Modal {
     new TextPinPresetEditorModal(this.app, preset, (updated) => {
       preset.name = updated.name;
       preset.states = updated.states;
+			preset.stateGroups = updated.stateGroups;
       preset.style = updated.style;
       preset.layerName = updated.layerName;
       preset.defaultHud = updated.defaultHud;
@@ -738,6 +743,44 @@ export class SwapFramesEditorModal extends Modal {
           this.working.hoverPopover = on || undefined;
         });
       });
+			
+    contentEl.createEl("h3", { text: "Colorized swap pin" });
+
+    let paletteSetting: Setting | null = null;
+
+    const updatePaletteVisibility = () => {
+      paletteSetting?.settingEl.toggle(this.working.colorize === true);
+    };
+
+    new Setting(contentEl)
+      .setName("Assign an individual color to every placed pin")
+      .setDesc(
+        "Uses the transparency of each frame image as a color mask. Best for single-color PNG, WebP or SVG assets with a transparent background.",
+      )
+      .addToggle((tg) => {
+        tg.setValue(this.working.colorize === true).onChange((on) => {
+          this.working.colorize = on ? true : undefined;
+          updatePaletteVisibility();
+        });
+      });
+
+    paletteSetting = new Setting(contentEl)
+      .setName("Color palette")
+      .setDesc(
+        "Comma separated CSS colors. New pins receive the first unused color on the current map. Example: #e05252, #4d8df7, #52b788",
+      )
+      .addTextArea((area) => {
+        area.inputEl.rows = 3;
+        area.setValue((this.working.colors ?? []).join(", "));
+        area.onChange((value) => {
+          this.working.colors = value
+            .split(",")
+            .map((color) => color.trim())
+            .filter(Boolean);
+        });
+      });
+
+    updatePaletteVisibility();
 
     const list = contentEl.createDiv();
 
@@ -808,6 +851,17 @@ export class SwapFramesEditorModal extends Modal {
     const cancelBtn = footer.createEl("button", { text: "Cancel" });
 
     saveBtn.onclick = () => {
+      if (this.working.colorize) {
+        const colors = (this.working.colors ?? [])
+          .map((color) => color.trim())
+          .filter(Boolean);
+
+        this.working.colors =
+          colors.length > 0 ? [...new Set(colors)] : undefined;
+      } else {
+        delete this.working.colors;
+      }
+
       this.close();
       this.onSave(this.working);
     };
@@ -1225,6 +1279,7 @@ export class NumberPinPresetEditorModal extends Modal {
 export class TextPinPresetEditorModal extends Modal {
   private working: TextPinPreset;
   private onSave: (preset: TextPinPreset) => void;
+	private allLinkSuggestions: LinkSuggestion[] = [];
 
   constructor(
     app: App,
@@ -1234,6 +1289,7 @@ export class TextPinPresetEditorModal extends Modal {
     super(app);
     this.working = deepClone(preset);
     this.working.states ??= [];
+		this.working.stateGroups ??= [];
     this.working.style = {
       ...defaultTextPinStyle(),
       ...(this.working.style ?? {}),
@@ -1245,6 +1301,8 @@ export class TextPinPresetEditorModal extends Modal {
     const { contentEl } = this;
     contentEl.empty();
     contentEl.createEl("h2", { text: "Text pin" });
+		
+    this.buildLinkSuggestions();
 
     new Setting(contentEl)
       .setName("Name")
@@ -1445,24 +1503,64 @@ export class TextPinPresetEditorModal extends Modal {
         });
 
         const name = row.createEl("input", { type: "text" });
-        name.placeholder = "State name";
+        name.addClass("zoommap-text-pin-state-name");
+				name.placeholder = "State name";
         name.value = state.name ?? "";
         name.oninput = () => {
           state.name = name.value.trim();
         };
+				
+        const group = row.createEl("input", { type: "text" });
+        group.addClass("zoommap-text-pin-state-group");
+				group.placeholder = "Section / category (optional)";
+        group.value = state.group ?? "";
+        group.oninput = () => {
+          state.group = group.value.trim() || undefined;
+        };
 
         const text = row.createEl("textarea");
-        text.rows = 3;
+        text.addClass("zoommap-text-pin-state-text");
+				text.rows = 3;
         text.placeholder = "Text shown on the map. Line breaks are preserved.";
         text.value = state.text ?? "";
         text.oninput = () => {
           state.text = text.value;
         };
+				
+        const linkWrap = row.createDiv({
+          cls: "zoommap-text-pin-state-link",
+        });
+
+        const link = linkWrap.createEl("input", { type: "text" });
+        link.placeholder = "Optional note link";
+        link.value = state.link ?? "";
+        link.oninput = () => {
+          state.link = link.value.trim() || undefined;
+        };
+
+        this.attachLinkAutocomplete(
+          link,
+          () => state.link ?? "",
+          (value) => {
+            state.link = value.trim() || undefined;
+            link.value = value;
+          },
+        );
+
+        const tooltip = row.createEl("input", { type: "text" });
+        tooltip.addClass("zoommap-text-pin-state-tooltip");
+				tooltip.placeholder = "Optional tooltip";
+        tooltip.value = state.tooltip ?? "";
+        tooltip.oninput = () => {
+          state.tooltip = tooltip.value.trim() || undefined;
+        };
 
         const del = row.createEl("button", { text: "Delete" });
-        del.onclick = () => {
+        del.addClass("zoommap-text-pin-state-delete");
+				del.onclick = () => {
           states.splice(index, 1);
           renderStates();
+
         };
       }
 
@@ -1472,6 +1570,9 @@ export class TextPinPresetEditorModal extends Modal {
           id: `state-${Math.random().toString(36).slice(2, 8)}`,
           name: `State ${states.length + 1}`,
           text: "",
+					group: undefined,
+          link: undefined,
+          tooltip: undefined,
         };
         states.push(state);
         renderStates();
@@ -1479,6 +1580,99 @@ export class TextPinPresetEditorModal extends Modal {
     };
 
     renderStates();
+		
+    contentEl.createEl("h3", { text: "State sections" });
+    const groupsWrap = contentEl.createDiv();
+
+    const renderGroups = () => {
+      groupsWrap.empty();
+      const groups = (this.working.stateGroups ??= []);
+
+      if (groups.length === 0) {
+        groupsWrap
+          .createDiv({
+            text: "No section colors configured. States use the default text-pin color.",
+          })
+          .addClass("zoommap-muted");
+      }
+
+      groups.forEach((group, index) => {
+        const row = groupsWrap.createDiv({
+          cls: "zoommap-text-pin-group-row",
+        });
+
+        const name = row.createEl("input", { type: "text" });
+        name.placeholder = "Section name";
+        name.value = group.name ?? "";
+        name.oninput = () => {
+          const previousName = group.name;
+          const nextName = name.value.trim();
+          group.name = nextName;
+
+          if (previousName && nextName && previousName !== nextName) {
+            for (const state of this.working.states ?? []) {
+              if (state.group === previousName) state.group = nextName;
+            }
+          }
+        };
+
+        const color = row.createEl("input", { type: "text" });
+        color.placeholder = "Color, e.g. #e05252";
+        color.value = group.color ?? "";
+        color.oninput = () => {
+          group.color = color.value.trim() || undefined;
+        };
+
+        const picker = row.createEl("input", { type: "color" });
+        const validHex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
+        if (validHex.test(color.value)) {
+          picker.value =
+            color.value.length === 4
+              ? `#${color.value[1]}${color.value[1]}${color.value[2]}${color.value[2]}${color.value[3]}${color.value[3]}`
+              : color.value;
+        }
+        picker.oninput = () => {
+          color.value = picker.value;
+          group.color = picker.value;
+        };
+
+        const del = row.createEl("button", { text: "Delete" });
+        del.onclick = () => {
+          const removedName = group.name;
+          groups.splice(index, 1);
+
+          for (const state of this.working.states ?? []) {
+            if (state.group === removedName) {
+              state.group = undefined;
+            }
+          }
+
+          renderGroups();
+          renderStates();
+        };
+      });
+
+      const add = groupsWrap.createEl("button", {
+        text: "Add state section",
+      });
+      add.onclick = () => {
+        const existingNames = new Set(
+          groups.map((group) => group.name.trim().toLowerCase()),
+        );
+
+        let number = groups.length + 1;
+        let name = `Section ${number}`;
+        while (existingNames.has(name.toLowerCase())) {
+          number += 1;
+          name = `Section ${number}`;
+        }
+
+        groups.push({ name, color: undefined });
+        renderGroups();
+      };
+    };
+
+    renderGroups();
 
     const footer = contentEl.createDiv({ cls: "zoommap-modal-footer" });
     footer.createEl("button", { text: "Save" }).onclick = () => {
@@ -1489,7 +1683,24 @@ export class TextPinPresetEditorModal extends Modal {
           `state-${Math.random().toString(36).slice(2, 8)}`,
         name: state.name?.trim() || "State",
         text: state.text ?? "",
+				group: state.group?.trim() || undefined,
+        link: state.link?.trim() || undefined,
+        tooltip: state.tooltip?.trim() || undefined,
       }));
+			
+      const seenGroups = new Set<string>();
+      this.working.stateGroups = (this.working.stateGroups ?? [])
+        .map((group) => ({
+          name: group.name?.trim() || "",
+          color: group.color?.trim() || undefined,
+        }))
+        .filter((group) => {
+          if (!group.name) return false;
+          const key = group.name.toLowerCase();
+          if (seenGroups.has(key)) return false;
+          seenGroups.add(key);
+          return true;
+        });
 
       this.normalizeStyle();
       this.close();
@@ -1503,6 +1714,94 @@ export class TextPinPresetEditorModal extends Modal {
 
   onClose(): void {
     this.contentEl.empty();
+  }
+	
+  private buildLinkSuggestions(): void {
+    const files = this.app.vault
+      .getFiles()
+      .filter((file) => file.extension?.toLowerCase() === "md");
+
+    const active = this.app.workspace.getActiveFile();
+    const fromPath = active?.path ?? files[0]?.path ?? "";
+    const suggestions: LinkSuggestion[] = [];
+
+    for (const file of files) {
+      const base = this.app.metadataCache.fileToLinktext(file, fromPath);
+      suggestions.push({ label: base, value: base });
+
+      const cache = this.app.metadataCache.getCache(file.path);
+      for (const heading of cache?.headings ?? []) {
+        suggestions.push({
+          label: `${base} › ${heading.heading}`,
+          value: `${base}#${heading.heading}`,
+        });
+      }
+    }
+
+    this.allLinkSuggestions = suggestions;
+  }
+
+  private attachLinkAutocomplete(
+    input: HTMLInputElement,
+    getValue: () => string,
+    setValue: (value: string) => void,
+  ): void {
+    const wrapper = input.parentElement;
+    if (!(wrapper instanceof HTMLElement)) return;
+
+    wrapper.addClass("zoommap-link-input-wrapper");
+
+    const listEl = wrapper.createDiv({
+      cls: "zoommap-link-suggestions is-hidden",
+    });
+
+    const hide = () => listEl.addClass("is-hidden");
+    const show = () => listEl.removeClass("is-hidden");
+
+    const update = (rawQuery: string) => {
+      const query = rawQuery.trim().toLowerCase();
+      listEl.empty();
+
+      if (!query) {
+        hide();
+        return;
+      }
+
+      const matches = this.allLinkSuggestions
+        .filter(
+          (suggestion) =>
+            suggestion.label.toLowerCase().includes(query) ||
+            suggestion.value.toLowerCase().includes(query),
+        )
+        .slice(0, 20);
+
+      if (!matches.length) {
+        hide();
+        return;
+      }
+
+      show();
+
+      for (const suggestion of matches) {
+        const item = listEl.createDiv({
+          cls: "zoommap-link-suggestion-item",
+          text: suggestion.label,
+        });
+
+        item.addEventListener("mousedown", (event) => {
+          event.preventDefault();
+          setValue(suggestion.value);
+          hide();
+          input.focus();
+        });
+      }
+    };
+
+    input.addEventListener("input", () => update(input.value));
+    input.addEventListener("focus", () => update(getValue()));
+    input.addEventListener("blur", () => {
+      window.setTimeout(hide, 150);
+    });
   }
 
   private normalizeStyle(): void {

@@ -124,6 +124,20 @@ export class PreferencesModal extends Modal {
       });
 			
     new Setting(contentEl)
+      .setName("Text pins: show states in submenu")
+      .setDesc(
+        "When disabled, text-pin states are shown directly in the right-click menu. Hold Alt while right-clicking a text pin to open the state submenu temporarily.",
+      )
+      .addToggle((toggle) => {
+        toggle
+          .setValue(!!this.plugin.settings.textPinStatesInSubmenu)
+          .onChange(async (value) => {
+            this.plugin.settings.textPinStatesInSubmenu = value;
+            await this.plugin.saveSettings();
+          });
+      });
+			
+    new Setting(contentEl)
       .setName("Use normal cursor over pins")
       .setDesc("Keeps the standard cursor over pins, including locked layers and inactive number pins. Dragging still shows the grabbing cursor.")
       .addToggle((toggle) => {

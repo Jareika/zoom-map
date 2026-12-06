@@ -858,10 +858,23 @@ function collectUsedIconKeys(
   let needsFallbackDefault = false;
 
   for (const marker of data.markers ?? []) {
-    if (marker.type === "sticker" || marker.type === "text") continue;
+    if (marker.type === "sticker" || marker.type === "text") {
+      continue;
+    }
+
     const key = (marker.iconKey ?? "").trim();
-    if (key) keys.add(key);
-    else needsFallbackDefault = true;
+    if (key) {
+      keys.add(key);
+    } else if (marker.type !== "dice" || !(marker.diceFrames?.length)) {
+      needsFallbackDefault = true;
+    }
+	
+    if (marker.type === "dice") {
+      for (const frame of marker.diceFrames ?? []) {
+        const frameKey = (frame.iconKey ?? "").trim();
+        if (frameKey) keys.add(frameKey);
+      }
+    }
   }
 
   for (const key of subset.pinKeys) {

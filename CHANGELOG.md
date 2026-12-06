@@ -1,5 +1,19 @@
 Changelog
 
+# 2.5.0
+- Swap-pin presets can now optionally use a color palette. Colorized swap pins use the alpha mask of transparent PNG, WebP or SVG frame assets and receive an individual color when placed. New pins prefer colors not yet used by the same preset on the current map; a placed pin can also be recolored manually from its context menu.
+- Added a preference for text-pin state selection menus. By default, states are listed directly in a text pin's context menu; enable the submenu preference to group them under “Select state”. Hold Alt while right-clicking to temporarily use the submenu.
+- Text-pin state menus now show only the available states when the direct-state-menu preference is active. Use Alt while right-clicking, or enable the submenu preference, to access the full marker-management menu.
+- Copying and pasting a colorized swap pin now assigns the pasted pin the next available palette color instead of duplicating the original pin color.
+- Text-pin states can now define optional note links and tooltips. Clicking a state pin opens its state-specific link; hovering a linked state opens the normal Obsidian preview popover, while an optional state tooltip can provide additional short information.
+- Fixed number-pin wheel input using unintended double steps on common mouse wheels. Number-pin values now also snap reliably to their configured step grid, preventing leftover fractional values after changing a preset step.
+- Dice pins can now contain multiple dice frames. Each frame has its own icon and dice formula; left-click rolls the visible frame, while right-click switches to the next frame. Hold Alt while right-clicking for the dice-pin management menu.
+- Marker layers can now be added directly from the map context menu. The new dialog accepts one layer name per line, making it possible to create several layers in one step.
+- Swap pins, number pins, dice pins and switch pins can now be moved directly to another marker layer from their context menus. Text pins use the same shared layer-selection menu.
+- Text-pin states can now optionally be assigned to named sections. State selection menus render section headings and separators, making larger presets such as character-sheet injury or condition lists easier to navigate.
+- Text-pin state sections can now define an optional text-color override. A text pin uses its section color whenever its active state belongs to that section, making status groups such as damaged, permanently reduced or repaired immediately visible on character sheets.
+- Text-pin state fields now use a compact three-column layout: optional note link and tooltip are placed below state name and section, while the multi-line map text field spans the full height.
+
 # 2.4.0
 - Text-layer code was separated further into layout, rendering and controller modules. `MapInstance` now initializes the text-layer controller through a narrow host interface instead of retaining stale duplicate text-box implementations.
 - Added collection-based text pins. Text pins support multi-line state presets, configurable DOM text styling, optional HUD placement, sticker-like map scaling, direct state selection via the marker context menu, preset editing from placed pins, and map-package export/import.

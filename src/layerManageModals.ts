@@ -11,6 +11,59 @@ type RenameLayerCallback = (newName: string) => void;
 
 // Callback when the user confirmed how to delete a layer.
 type DeleteLayerCallback = (decision: DeleteLayerDecision) => void;
+type AddMarkerLayersCallback = (names: string[]) => void;
+
+export class AddMarkerLayersModal extends Modal {
+  private onDone: AddMarkerLayersCallback;
+  private value = "";
+
+  constructor(app: App, onDone: AddMarkerLayersCallback) {
+    super(app);
+    this.onDone = onDone;
+  }
+
+  onOpen(): void {
+    const { contentEl } = this;
+    contentEl.empty();
+    contentEl.createEl("h2", { text: "Add marker layers" });
+
+    new Setting(contentEl)
+      .setName("Layer names")
+      .setDesc("Enter one layer name per line.")
+      .addTextArea((area) => {
+        area.inputEl.rows = 7;
+        area.setPlaceholder("NPCs\nLocations\nQuests");
+        area.setValue(this.value);
+        area.onChange((value) => {
+          this.value = value;
+        });
+      });
+
+    const footer = contentEl.createDiv({ cls: "zoommap-modal-footer" });
+    const add = footer.createEl("button", { text: "Add layers" });
+    const cancel = footer.createEl("button", { text: "Cancel" });
+
+    add.onclick = () => {
+      const names = [
+        ...new Set(
+          this.value
+            .split(/\r?\n/)
+            .map((name) => name.trim())
+            .filter(Boolean),
+        ),
+      ];
+
+      this.close();
+      this.onDone(names);
+    };
+
+    cancel.onclick = () => this.close();
+  }
+
+  onClose(): void {
+    this.contentEl.empty();
+  }
+}
 
 export class RenameLayerModal extends Modal {
   private layer: MarkerLayer;
