@@ -11,7 +11,6 @@ import type {
   PingPreset,
   TextPinPreset,
   TextPinState,
-	TextPinStateGroup,
   TextPinStyle,
 	NumericPinPreset,
 } from "./map";

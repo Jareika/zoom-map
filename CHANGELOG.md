@@ -1,5 +1,8 @@
 Changelog
 
+# 2.5.1
+- Fixed lint violations in collection and marker rendering code, including dynamic colorized swap-pin mask styles.
+
 # 2.5.0
 - Swap-pin presets can now optionally use a color palette. Colorized swap pins use the alpha mask of transparent PNG, WebP or SVG frame assets and receive an individual color when placed. New pins prefer colors not yet used by the same preset on the current map; a placed pin can also be recolored manually from its context menu.
 - Added a preference for text-pin state selection menus. By default, states are listed directly in a text pin's context menu; enable the submenu preference to group them under “Select state”. Hold Alt while right-clicking to temporarily use the submenu.

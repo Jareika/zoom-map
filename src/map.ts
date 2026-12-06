@@ -12374,7 +12374,6 @@ if (this.plugin.settings.enableTextLayers && this.data) {
         icon.draggable = false;
         anch.appendChild(icon);
       } else {
-        let icon: HTMLElement;
 				const scaleLike = isScaleLikeSticker(m);
 
         let effectiveKey = m.iconKey;
@@ -12416,17 +12415,19 @@ if (this.plugin.settings.enableTextLayers && this.data) {
             const color = (m.swapColor ?? "").trim();
             const cssUrl = `url(${JSON.stringify(imgUrl)})`;
 
-            colorIcon.style.width = `${info.size}px`;
-            colorIcon.style.height = `${info.size}px`;
-            colorIcon.style.backgroundColor = color;
-            colorIcon.style.setProperty("mask-image", cssUrl);
-            colorIcon.style.setProperty("-webkit-mask-image", cssUrl);
-            colorIcon.style.setProperty("mask-repeat", "no-repeat");
-            colorIcon.style.setProperty("-webkit-mask-repeat", "no-repeat");
-            colorIcon.style.setProperty("mask-position", "center");
-            colorIcon.style.setProperty("-webkit-mask-position", "center");
-            colorIcon.style.setProperty("mask-size", "contain");
-            colorIcon.style.setProperty("-webkit-mask-size", "contain");
+            setCssProps(colorIcon, {
+              width: `${info.size}px`,
+              height: `${info.size}px`,
+              "background-color": color,
+              "mask-image": cssUrl,
+              "-webkit-mask-image": cssUrl,
+              "mask-repeat": "no-repeat",
+              "-webkit-mask-repeat": "no-repeat",
+              "mask-position": "center",
+              "-webkit-mask-position": "center",
+              "mask-size": "contain",
+              "-webkit-mask-size": "contain",
+            });
 
             applyIconStyles(colorIcon, info);
             return colorIcon;
@@ -12439,23 +12440,23 @@ if (this.plugin.settings.enableTextLayers && this.data) {
           image.style.width = `${info.size}px`;
           image.draggable = false;
           applyIconStyles(image, info);
-          return image;
+					return image;
         };
 
         if (isHud) {
           const anch = host.createDiv({ cls: "zm-marker-anchor" });
-          icon = appendVisual(anch);
+          void appendVisual(anch);
         } else if (scaleLike) {
           const anch = host.createDiv({ cls: "zm-marker-anchor" });
           anch.style.transform = `translate(${-info.anchorX}px, ${-info.anchorY}px)`;
-          icon = appendVisual(anch);
+          void appendVisual(anch);
         } else {
           const inv = host.createDiv({ cls: "zm-marker-inv" });
           const invScale = this.cfg.responsive ? 1 : 1 / s;
           inv.style.transform = `scale(${invScale})`;
           const anch = inv.createDiv({ cls: "zm-marker-anchor" });
           anch.style.transform = `translate(${-info.anchorX}px, ${-info.anchorY}px)`;
-          icon = appendVisual(anch);
+          void appendVisual(anch);
         }
       }
 	  
@@ -12476,7 +12477,7 @@ if (this.plugin.settings.enableTextLayers && this.data) {
         })();
 
         const info = this.getIconInfo(effectiveKey, m.sizeOverride);
-		const scaleLike = isScaleLikeSticker(m);
+				const scaleLike = isScaleLikeSticker(m);
         const pos = m.tooltipLabelPosition === "above" ? "above" : "below";
         const gap = 6;
         const offX =
@@ -12490,7 +12491,7 @@ if (this.plugin.settings.enableTextLayers && this.data) {
         const yOffBase = pos === "above"
           ? -(info.anchorY + gap)                 // icon top - gap
           : (info.size - info.anchorY + gap);     // icon bottom + gap
-		const yOff = yOffBase + offY;
+				const yOff = yOffBase + offY;
 
         let parent: HTMLElement = host;
         if (!isHud && !scaleLike) {
@@ -13345,7 +13346,6 @@ if (this.plugin.settings.enableTextLayers && this.data) {
       });
 
       if (wantInternalTooltip) {
-        const title = wantLinkNameTooltip ? this.getLinkDisplayName(link) : undefined;
         this.showInternalTooltip(ev, m, {
           text: tooltip,
         });
