@@ -1,5 +1,9 @@
 Changelog
 
+## Unreleased
+- Number-pin presets can now optionally hide pins whose value is below zero. Hidden pins remain interactive and retain the layout/hitbox size of the value `0`, so they can be increased again with the mouse wheel.
+- Number pins can now be copied and pasted through the existing map pin clipboard.
+
 # 2.5.1
 - Fixed lint violations in collection and marker rendering code, including dynamic colorized swap-pin mask styles.
 

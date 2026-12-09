@@ -624,6 +624,10 @@ button.zm-btn-sm {
     );
 }
 
+.zm-marker.zm-number-pin--hidden {
+  opacity: 0;
+}
+
 .zm-root--normal-pin-cursors .zm-marker:not(.zm-marker--dragging),
 .zm-root--normal-pin-cursors .zm-hud-marker:not(.zm-marker--dragging),
 .zm-root--normal-pin-cursors .zm-number-pin {

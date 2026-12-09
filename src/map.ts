@@ -184,6 +184,7 @@ export interface NumericPinPreset {
   minValue?: number;
   maxValue?: number;
   step?: number;
+	hideWhenNegative?: boolean;
   style?: TextPinStyle;
   layerName?: string;
   defaultScaleLikeSticker?: boolean;
@@ -12267,6 +12268,17 @@ if (this.plugin.settings.enableTextLayers && this.data) {
         const preset = textPreset ?? numberPreset;
         const style = preset?.style ?? {};
         const scaleLike = isScaleLikeSticker(m);
+        const numberValue =
+          m.type === "number" && numberPreset
+            ? this.normalizeNumberPinValue(
+                m.numberPinValue ?? numberPreset.initialValue,
+                numberPreset,
+              )
+            : 0;
+        const hideNegativeNumberPin =
+          m.type === "number" &&
+          !!numberPreset?.hideWhenNegative &&
+          numberValue < 0;
 
         const parent =
           !isHud && !scaleLike
@@ -12291,14 +12303,16 @@ if (this.plugin.settings.enableTextLayers && this.data) {
         const stateText = m.type === "number"
           ? numberPreset
             ? this.formatNumberPinValue(
-                this.normalizeNumberPinValue(
-                  m.numberPinValue ?? numberPreset.initialValue,
-                  numberPreset,
-                ),
+                // Keep the zero-sized visual/hitbox layout while hidden.
+                hideNegativeNumberPin ? 0 : numberValue,
               )
             : "(Missing number-pin preset)"
           : state?.text ??
             (textPreset ? "" : "(Missing text-pin preset)");
+
+        if (hideNegativeNumberPin) {
+          host.addClass("zm-number-pin--hidden");
+        }
 
         textPin.createSpan({
           cls: "zm-text-pin__text",
@@ -12953,7 +12967,8 @@ if (this.plugin.settings.enableTextLayers && this.data) {
           }
 
           const items: ZMMenuItem[] = this.applyPlayerRevealItems([
-            {
+            ...this.buildCopyMarkerMenuItems(m),
+						{
               label: "Activate number pin",
               checked: this.activeNumberPinId === m.id,
               action: () => {
@@ -12974,6 +12989,8 @@ if (this.plugin.settings.enableTextLayers && this.data) {
                     preset.minValue = updated.minValue;
                     preset.maxValue = updated.maxValue;
                     preset.step = updated.step;
+										preset.hideWhenNegative = updated.hideWhenNegative;
+										preset.hideWhenNegative = updated.hideWhenNegative;
                     preset.style = updated.style;
                     preset.layerName = updated.layerName;
                     preset.defaultHud = updated.defaultHud;

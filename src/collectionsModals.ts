@@ -1205,6 +1205,17 @@ export class NumberPinPresetEditorModal extends Modal {
           if (n > 0) this.working.step = n;
         });
       });
+			
+    new Setting(contentEl)
+      .setName("Hide below zero")
+      .setDesc(
+        "Hides the pin when its value is below 0. It remains clickable and keeps the hitbox/layout size of the value 0.",
+      )
+      .addToggle((tg) => {
+        tg.setValue(this.working.hideWhenNegative === true).onChange((on) => {
+          this.working.hideWhenNegative = on ? true : undefined;
+        });
+      });
 
     new Setting(contentEl)
       .setName("Marker layer name (optional)")
@@ -1249,6 +1260,9 @@ export class NumberPinPresetEditorModal extends Modal {
         0.000001,
         normalizeNumericValue(this.working.step, 1),
       );
+      if (!this.working.hideWhenNegative) {
+        delete this.working.hideWhenNegative;
+      }
 
       if (
         Number.isFinite(this.working.minValue) &&
