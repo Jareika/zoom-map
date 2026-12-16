@@ -260,7 +260,9 @@ button.zm-btn-sm {
 
 /* Responsive mode: height is derived from the aspect ratio set inline */
 .zm-root.zm-root--responsive {
-  height: auto;
+  width: auto;
+  max-width: 100%;
+	height: auto;
 }
 
 .zm-root,

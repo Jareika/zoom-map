@@ -761,6 +761,8 @@ export class MapInstance extends MarkdownRenderChild {
   private ignoreNextModify = false;
 
   private ro: ResizeObserver | null = null;
+  private responsiveFloatObserver: ResizeObserver | null = null;
+  private responsiveFloatLayoutRaf: number | null = null;
   private calloutMo: MutationObserver | null = null;
   private ready = false;
 
@@ -2864,7 +2866,7 @@ export class MapInstance extends MarkdownRenderChild {
   }
 
   onunload(): void {
-	this.plugin.unregisterMapInstance(this);
+		this.plugin.unregisterMapInstance(this);
 	
     this.textController?.destroy();
     this.textController = null;
@@ -2876,6 +2878,11 @@ export class MapInstance extends MarkdownRenderChild {
     this.tintedSvgCache.clear();
     this.tooltipEl?.remove();
     this.ro?.disconnect();
+    this.responsiveFloatObserver?.disconnect();
+    if (this.responsiveFloatLayoutRaf !== null) {
+      window.cancelAnimationFrame(this.responsiveFloatLayoutRaf);
+      this.responsiveFloatLayoutRaf = null;
+    }
     this.calloutMo?.disconnect();
     this.menuSession.destroy();
     this.disposeBitmaps();
@@ -2966,7 +2973,7 @@ export class MapInstance extends MarkdownRenderChild {
 
 	if (this.cfg.responsive) {
 	  setCssProps(this.el, {
-		width: "100%",
+		width: "auto",
 		height: "auto",
 	  });
 	} else {
@@ -3291,6 +3298,8 @@ export class MapInstance extends MarkdownRenderChild {
     this.ro.observe(this.el);
     this.register(() => this.ro?.disconnect());
 
+    this.setupResponsiveFloatObserver();
+
     if (pendingRestore && !this.cfg.responsive) {
       this.applyInitialView(pendingRestore.scale, pendingRestore.center);
     } else if (this.cfg.responsive) {
@@ -3330,6 +3339,115 @@ export class MapInstance extends MarkdownRenderChild {
   private updateResponsiveAspectRatio(): void {
     if (!this.imgW || !this.imgH) return;
     this.el.style.aspectRatio = `${this.imgW} / ${this.imgH}`;
+  }
+	
+  private scheduleResponsiveFloatLayout(): void {
+    if (!this.cfg.responsive) return;
+
+    if (this.responsiveFloatLayoutRaf !== null) {
+      window.cancelAnimationFrame(this.responsiveFloatLayoutRaf);
+    }
+
+    this.responsiveFloatLayoutRaf = window.requestAnimationFrame(() => {
+      this.responsiveFloatLayoutRaf = null;
+      this.applyResponsiveFloatLayout();
+    });
+  }
+
+  private applyResponsiveFloatLayout(): void {
+    if (!this.cfg.responsive) {
+      setCssProps(this.el, {
+        width: null,
+				marginLeft: null,
+        marginRight: null,
+      });
+      return;
+    }
+
+    const section =
+      this.el.closest<HTMLElement>(".markdown-preview-section") ??
+      this.el.parentElement;
+
+    if (!section) return;
+
+    const mapRect = this.el.getBoundingClientRect();
+    const sectionRect = section.getBoundingClientRect();
+
+    if (mapRect.width < 2 || sectionRect.width < 2) return;
+
+    let leftReserved = 0;
+    let rightReserved = 0;
+
+    for (const callout of Array.from(section.querySelectorAll<HTMLElement>(".callout"))) {
+      if (
+        !(callout.compareDocumentPosition(this.el) &
+          Node.DOCUMENT_POSITION_FOLLOWING)
+      ) {
+        continue;
+      }
+
+      const floatSide = this.getOwnerWindow().getComputedStyle(callout).float;
+      if (floatSide !== "left" && floatSide !== "right") continue;
+
+      const rect = callout.getBoundingClientRect();
+
+      if (rect.bottom <= mapRect.top + 1 || rect.top >= mapRect.bottom) {
+        continue;
+      }
+
+      if (floatSide === "right") {
+        rightReserved = Math.max(
+          rightReserved,
+          Math.max(0, sectionRect.right - rect.left),
+        );
+      } else {
+        leftReserved = Math.max(
+          leftReserved,
+          Math.max(0, rect.right - sectionRect.left),
+        );
+      }
+    }
+
+    const gap = 7.5;
+    const leftGap = leftReserved > 0 ? leftReserved + gap : 0;
+    const rightGap = rightReserved > 0 ? rightReserved + gap : 0;
+
+    const availableWidth = Math.max(
+      220,
+      Math.floor(sectionRect.width - leftGap - rightGap),
+    );
+
+    setCssProps(this.el, {
+      width: `${availableWidth}px`,
+      marginLeft: leftGap > 0 ? `${Math.ceil(leftGap)}px` : null,
+      marginRight: rightGap > 0 ? `${Math.ceil(rightGap)}px` : null,
+    });
+  }
+
+  private setupResponsiveFloatObserver(): void {
+    this.responsiveFloatObserver?.disconnect();
+    this.responsiveFloatObserver = null;
+
+    if (!this.cfg.responsive) return;
+
+    const section =
+      this.el.closest<HTMLElement>(".markdown-preview-section") ??
+      this.el.parentElement;
+
+    if (!section) return;
+
+    this.responsiveFloatObserver = new ResizeObserver(() => {
+      this.scheduleResponsiveFloatLayout();
+    });
+
+    this.responsiveFloatObserver.observe(this.el);
+
+    for (const callout of Array.from(section.querySelectorAll<HTMLElement>(".callout"))) {
+      this.responsiveFloatObserver.observe(callout);
+    }
+
+    this.register(() => this.responsiveFloatObserver?.disconnect());
+    this.scheduleResponsiveFloatLayout();
   }
 
   private disposeBitmaps(): void {
@@ -5410,6 +5528,8 @@ export class MapInstance extends MarkdownRenderChild {
 
   private onResize(): void {
     if (!this.ready || !this.data) return;
+		
+		this.scheduleResponsiveFloatLayout();
 
     const oldVw = this.vw || 0;
     const oldVh = this.vh || 0;

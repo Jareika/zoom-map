@@ -1,8 +1,9 @@
 Changelog
 
-## Unreleased
+# 2.5.2
 - Number-pin presets can now optionally hide pins whose value is below zero. Hidden pins remain interactive and retain the layout/hitbox size of the value `0`, so they can be increased again with the mouse wheel.
 - Number pins can now be copied and pasted through the existing map pin clipboard.
+- Responsive maps now respect floated Obsidian callouts such as right-aligned infoboxes instead of rendering underneath them.
 
 # 2.5.1
 - Fixed lint violations in collection and marker rendering code, including dynamic colorized swap-pin mask styles.
